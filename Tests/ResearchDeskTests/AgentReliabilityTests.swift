@@ -20,6 +20,34 @@ final class AgentReliabilityTests: XCTestCase {
         XCTAssertEqual(BriefAgentStore(defaults: defaults).activity(for: project), .idle)
     }
     @MainActor
+    func testFreshReplyHighlightIsSeparateFromManualUnread() throws {
+        let name = "ResearchDeskTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let project = Project(name: "Highlight", path: "/tmp/highlight-test")
+        let store = BriefAgentStore(defaults: defaults)
+        let chat = store.session(for: project)
+        let reply = try JSONSerialization.data(withJSONObject: ["type": "result", "result": "Done"])
+
+        store.mark(project, unread: true)
+        XCTAssertEqual(store.activity(for: project), .unread)
+        XCTAssertFalse(store.hasFreshReply(for: project))
+        chat.consume(reply)
+        XCTAssertTrue(store.hasFreshReply(for: project))
+        XCTAssertTrue(BriefAgentStore(defaults: defaults).hasFreshReply(for: project))
+        chat.markLatestRead()
+        XCTAssertFalse(store.hasFreshReply(for: project))
+        store.mark(project, unread: true)
+        XCTAssertEqual(store.activity(for: project), .unread)
+        XCTAssertFalse(BriefAgentStore(defaults: defaults).hasFreshReply(for: project))
+        chat.consume(reply)
+        XCTAssertTrue(store.hasFreshReply(for: project))
+        store.mark(project, unread: false)
+        XCTAssertFalse(store.hasFreshReply(for: project))
+        XCTAssertEqual(store.activity(for: project), .idle)
+    }
+
+    @MainActor
     func testUsageFailureIsNotOverwrittenByGitRefresh() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -132,12 +132,14 @@ struct DeskSidebarRowStyle: ButtonStyle {
 /// A row gesture leaves native List drag tracking free to handle click-and-hold.
 private struct DeskProjectRowStyle: ViewModifier {
     let selected: Bool
+    let project: Project
+    @ObservedObject private var store = BriefAgentStore.shared
     @State private var hovered = false
     func body(content: Content) -> some View {
         content.foregroundStyle(DeskStyle.accent)
             .background {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.white.opacity(selected ? 0.115 : hovered ? 0.045 : 0))
+                    .fill(store.hasFreshReply(for: project) ? Color.blue.opacity(selected ? 0.24 : hovered ? 0.20 : 0.16) : Color.white.opacity(selected ? 0.115 : hovered ? 0.045 : 0))
             }
             .onHover { hovered = $0 }
     }
@@ -1071,7 +1073,7 @@ enum Command {
                                 .padding(.horizontal, 12).padding(.vertical, 9)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(RoundedRectangle(cornerRadius: 9))
-                            .modifier(DeskProjectRowStyle(selected: model.selected == project.id && !model.paperSelected && !model.ideasSelected && !model.statisticsSelected))
+                            .modifier(DeskProjectRowStyle(selected: model.selected == project.id && !model.paperSelected && !model.ideasSelected && !model.statisticsSelected, project: project))
                             .overlay {
                                 ProjectRowDrag(id: project.id, title: project.name,
                                     accepts: { id in model.projects.contains { $0.id == id } },

@@ -163,6 +163,7 @@ struct BriefAttachment: Identifiable {
     private var observer: NSObjectProtocol?
     private var lastOpened: [String: UUID] = [:]
     private let defaults: UserDefaults
+    private var markingProject = false
     init(defaults: UserDefaults = UserDefaults(suiteName: WorkspaceStorage.domain) ?? .standard) {
         self.defaults = defaults
         observer = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
@@ -185,24 +186,40 @@ struct BriefAttachment: Identifiable {
         return .idle
     }
     private func unreadKey(_ project: Project) -> String { "agent.projectUnread." + project.host + ":" + project.path }
+    private func freshReplyKey(_ project: Project) -> String { "agent.projectFreshReply." + project.host + ":" + project.path }
+    func hasFreshReply(for project: Project) -> Bool {
+        defaults.bool(forKey: freshReplyKey(project))
+    }
     func mark(_ project: Project, unread: Bool) {
+        markingProject = true
+        defer { markingProject = false }
+        defaults.set(false, forKey: freshReplyKey(project))
         for chat in chats(for: project) { chat.hasUnreadReply = unread }
         defaults.set(unread, forKey: unreadKey(project))
         objectWillChange.send()
     }
     private func track(_ model: BriefAgentModel, project: Project) {
         var wasUnread = model.hasUnreadReply
+        model.onReplyReady = { [weak self] in
+            guard let self, !self.markingProject else { return }
+            self.defaults.set(true, forKey: self.freshReplyKey(project))
+        }
         model.onActivityChange = { [weak self, weak model] in
             guard let self, let model else { return }
             if model.hasUnreadReply { self.defaults.set(true, forKey: self.unreadKey(project)) }
             else if wasUnread { self.defaults.set(self.chats(for: project).contains { $0.hasUnreadReply }, forKey: self.unreadKey(project)) }
+            if wasUnread && !model.hasUnreadReply && !self.chats(for: project).contains(where: { $0.hasUnreadReply }) {
+                self.defaults.set(false, forKey: self.freshReplyKey(project))
+            }
             wasUnread = model.hasUnreadReply
             self.objectWillChange.send()
         }
         // Reading a restored chat also clears its persisted project marker.
         model.onRead = { [weak self] in
             guard let self else { return }
-            self.defaults.set(self.chats(for: project).contains { $0.hasUnreadReply }, forKey: self.unreadKey(project))
+            let unread = self.chats(for: project).contains { $0.hasUnreadReply }
+            self.defaults.set(unread, forKey: self.unreadKey(project))
+            if !unread { self.defaults.set(false, forKey: self.freshReplyKey(project)) }
             self.objectWillChange.send()
         }
     }
@@ -316,7 +333,8 @@ struct BriefAttachment: Identifiable {
     @Published var permissions: [BriefPermission] = []
     @Published var changes: [BriefChangedFile] = []
     var onActivityChange: (() -> Void)?
-    @Published var hasUnreadReply = false { didSet { onActivityChange?() } }
+    var onReplyReady: (() -> Void)?
+    @Published var hasUnreadReply = false { didSet { if hasUnreadReply { onReplyReady?() }; onActivityChange?() } }
     @Published var running = false { didSet { onActivityChange?() } }
     @Published var loadingChanges = false
     @Published var changesError = ""
