@@ -37,6 +37,8 @@ For an optimized packaged build:
 ```sh
 swift build -c release --disable-sandbox
 cp .build/release/ResearchDesk dist/ResearchDesk.app/Contents/MacOS/ResearchDesk
+rm -rf dist/ResearchDesk.app/Contents/Resources/ResearchDesk_ResearchDesk.bundle
+cp -R .build/release/ResearchDesk_ResearchDesk.bundle dist/ResearchDesk.app/Contents/Resources/
 codesign --force --sign - dist/ResearchDesk.app
 ```
 
@@ -155,3 +157,5 @@ Gemini chats use ACP (`gemini --acp`) and keep the same process/session between 
 Research Desk saves its Gemini chat transcripts on this Mac in `~/Library/Application Support/ResearchDesk/GeminiConversations`, separating hosts and working directories. These chats appear in saved conversations and terminal session menus after refresh. Gemini's underlying session files remain on the workspace machine, so that machine must retain its Gemini session for resuming. Sessions created outside Research Desk are not imported into this list. Gemini context compaction is not exposed in the chat console; use a fresh chat or the interactive terminal when needed.
 
 After a turn finishes, the model menu’s **Switch Provider** submenu offers the other agents. Switching retains the displayed responses, draft, and selected attachments, and starts a new CLI session for the chosen provider. The next instruction includes the full previous user messages and final responses, labelled by provider; hidden reasoning and tool logs are not transferred. Responses show their provider beside the response navigation. The combined transcript is saved locally alongside Gemini chat transcripts, and can be reopened using its new provider’s session. Very large histories that exceed the transfer limit require a new chat with a summary. Switching is disabled while a turn or history load is in progress or an interrupted turn remains unresolved.
+
+The sidebar pet can be shown or hidden from **Settings → Show desk pet**. The pet wanders while an agent is working; click it for a small animated surprise. Pet definitions live in `DeskPet.swift`; add an image to `Sources/ResearchDesk/Resources/Pets` and a definition to use another character.

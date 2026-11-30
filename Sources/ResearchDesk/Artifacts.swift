@@ -157,7 +157,7 @@ struct ArtifactsPane: View {
                 HostedArtifactWebView(url: url, reload: reload, error: $webError, readAccessRoot: htmlFile?.root ?? (url.isFileURL && FileBrowserIO.containsPath(url.path, in: project.path) ? URL(fileURLWithPath: project.path) : nil))
             } else {
                 VStack(spacing: 8) {
-                    Text("Artifacts").font(.system(size: 15, weight: .medium))
+                    Text("Artifacts").font(DeskTypography.sectionTitle)
                 }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.background(DeskStyle.background)

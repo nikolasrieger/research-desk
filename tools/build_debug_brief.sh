@@ -6,6 +6,8 @@ export SWIFTPM_MODULECACHE_OVERRIDE="${TMPDIR:-/tmp}/research-desk-swift-cache"
 swift build --disable-sandbox
 mkdir -p dist/ResearchDeskDebug.app/Contents/MacOS dist/ResearchDeskDebug.app/Contents/Resources
 cp .build/debug/ResearchDesk dist/ResearchDeskDebug.app/Contents/MacOS/ResearchDesk
+rm -rf dist/ResearchDeskDebug.app/Contents/Resources/ResearchDesk_ResearchDesk.bundle
+cp -R .build/debug/ResearchDesk_ResearchDesk.bundle dist/ResearchDeskDebug.app/Contents/Resources/
 cp dist/ResearchDesk.app/Contents/Resources/ResearchDesk.icns dist/ResearchDeskDebug.app/Contents/Resources/ResearchDesk.icns
 python3 - <<'PY'
 import plistlib

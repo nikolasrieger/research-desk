@@ -47,7 +47,7 @@ struct DeskErrorBanner: View {
                         Button { dismissed = true; onDismiss?() } label: { Image(systemName: "xmark") }
                             .help("Dismiss error").accessibilityLabel("Dismiss error")
                     }.buttonStyle(DeskButtonStyle(compact: true))
-                    Text(text.summary).font(.system(size: 12)).foregroundStyle(DeskStyle.accent)
+                    Text(text.summary).font(DeskTypography.control).foregroundStyle(DeskStyle.accent)
                         .lineSpacing(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     if text.hasDetails {
                         DisclosureGroup("Details", isExpanded: $expanded) {
@@ -59,7 +59,7 @@ struct DeskErrorBanner: View {
                             }.frame(height: 150)
                                 .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: 5))
                                 .padding(.top, 7)
-                        }.font(.system(size: 11)).foregroundStyle(DeskStyle.muted)
+                        }.font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                     }
                 }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 7))

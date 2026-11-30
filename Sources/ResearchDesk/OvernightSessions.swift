@@ -216,7 +216,7 @@ struct OvernightSessionsPane: View {
                                 Text(identifier)
                                 Spacer()
                                 if identifier == window.zone { Image(systemName: "checkmark") }
-                            }.font(.system(size: 11)).padding(7).contentShape(Rectangle())
+                            }.font(DeskTypography.caption).padding(7).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
                 }
@@ -250,7 +250,7 @@ struct OvernightSessionsPane: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("AFTER HOURS").font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .tracking(2).foregroundStyle(DeskStyle.muted)
-                        Text("Overnight sessions").font(.system(size: 26, weight: .semibold))
+                        Text("Overnight sessions").font(DeskTypography.pageTitle)
                     }
                     Spacer()
                     if model.busy { ProgressView().controlSize(.small) }
@@ -268,7 +268,7 @@ struct OvernightSessionsPane: View {
                             HStack(alignment: .firstTextBaseline, spacing: 5) {
                                 Text(windowTime).font(.system(size: 14, weight: .semibold))
                                 Text(selectedZone.abbreviation(for: window.start) ?? window.zone)
-                                    .font(.system(size: 10)).foregroundStyle(DeskStyle.muted)
+                                    .font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
                             }.lineLimit(1)
                         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).padding(16).frame(height: 76)
                             .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -293,7 +293,7 @@ struct OvernightSessionsPane: View {
                     Text(goal.detail).font(.callout).foregroundStyle(DeskStyle.muted)
                     TextField("Additional instructions or questions to investigate", text: $instructions, axis: .vertical)
                         .lineLimit(3...8).textFieldStyle(.plain)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(DeskTypography.code)
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                         .background(DeskStyle.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -345,10 +345,10 @@ struct OvernightSessionsPane: View {
                         HStack(spacing: 14) {
                             if let batches = job.batches { Label("\(batches) batches", systemImage: "square.stack.3d.up") }
                             if let spent = job.spent { Label(String(format: "%.1f points used", spent), systemImage: "gauge.with.dots.needle.33percent") }
-                        }.font(.system(size: 11)).foregroundStyle(DeskStyle.muted)
+                        }.font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                         DisclosureGroup("Report location") {
                             Text(job.folder).font(.caption2.monospaced()).foregroundStyle(DeskStyle.muted).textSelection(.enabled)
-                        }.font(.system(size: 10)).foregroundStyle(DeskStyle.muted)
+                        }.font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
                     }.padding(18).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 14))
                         .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(DeskStyle.edge, lineWidth: 1) }
                 }

@@ -212,7 +212,7 @@ struct JobsPane: View {
                         .foregroundStyle(DeskStyle.muted).textSelection(.enabled).padding(.top, 6)
                 } label: {
                     Label("Offline · cached results", systemImage: "wifi.slash")
-                        .font(.system(size: 11)).foregroundStyle(DeskStyle.muted)
+                        .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                 }.padding(10).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 8))
             }
             if jobs.isEmpty {
@@ -222,7 +222,7 @@ struct JobsPane: View {
                     Text(search.isEmpty ? "A little breathing room." : "No matches")
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(DeskStyle.accent.opacity(0.8))
                     Text(search.isEmpty ? "Your project’s jobs will appear here." : "Try another name or status.")
-                        .font(.system(size: 11)).foregroundStyle(DeskStyle.muted)
+                        .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                 }.frame(maxWidth: .infinity).padding(.vertical, 64)
             }
             ForEach(jobs) { job in
@@ -298,7 +298,7 @@ private struct MinimalJobRow: View {
             HStack(alignment: .top, spacing: 10) {
                 Circle().fill(tint).frame(width: 5, height: 5).padding(.top, 6)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(job.name).font(.system(size: 12, weight: .medium))
+                    Text(job.name).font(DeskTypography.controlLabel)
                         .foregroundStyle(DeskStyle.accent).lineLimit(1)
                     Text((cached ? "Cached · " : "") + job.status.capitalized + (job.schedulerID.map { " · " + $0 } ?? ""))
                         .font(.system(size: 10, weight: running ? .medium : .regular))
@@ -357,7 +357,7 @@ struct AddJobPane: View {
             TextField("Job name / purpose", text: $name)
             if kind == "shell" {
                 Text("Runs on the workspace host, independently of the app. Use Slurm for compute work on a cluster.").font(.caption).foregroundStyle(DeskStyle.muted)
-                TextEditor(text: $value).font(.system(size: 12, design: .monospaced)).frame(height: 100)
+                TextEditor(text: $value).font(DeskTypography.code).frame(height: 100)
                 Toggle("Schedule a start time", isOn: $schedule)
                 if schedule { DatePicker("Start", selection: $date, in: Date()...) }
             } else {

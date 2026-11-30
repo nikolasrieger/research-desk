@@ -141,7 +141,7 @@ struct ClaudeUsagePane: View {
                 Text(title).font(.system(size: 13, weight: .medium))
                 Spacer()
                 Text(window.map { "\(Int($0.remaining.rounded()))% remaining" } ?? "Unavailable")
-                    .font(.system(size: 12)).foregroundStyle(DeskStyle.muted)
+                    .font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
             }
             ProgressView(value: window?.used ?? 0, total: 100)
                 .tint((window?.used ?? 0) >= 90 ? .orange : DeskStyle.accent)

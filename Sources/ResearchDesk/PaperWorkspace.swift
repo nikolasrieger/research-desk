@@ -10,9 +10,9 @@ struct PaperWorkspace: View {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 6) {
                     DeskEyebrow(title: "Paper workspace")
-                    Text("PaperDaily").font(.system(size: 28, weight: .light)).tracking(-0.8)
+                    Text("PaperDaily").font(DeskTypography.pageTitle)
                     Text(model.paperRepository)
-                        .font(.system(size: 11))
+                        .font(DeskTypography.caption)
                         .foregroundStyle(DeskStyle.muted)
                         .lineLimit(1).truncationMode(.middle)
                         .textSelection(.enabled)

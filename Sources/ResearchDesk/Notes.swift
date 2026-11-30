@@ -135,7 +135,7 @@ struct NotesPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Project notes").font(.system(size: 14, weight: .medium))
+                Text("Project notes").font(DeskTypography.sectionTitle)
                 Spacer()
                 Button("Edit") { preview = false }.buttonStyle(DeskButtonStyle(prominent: !preview, compact: true))
                 Button("Preview") { preview = true }.buttonStyle(DeskButtonStyle(prominent: preview, compact: true))
@@ -186,7 +186,7 @@ struct NoteImagePicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(project.isRemote ? "Add image from " + project.host : "Add project image")
-                .font(.system(size: 17, weight: .bold, design: .monospaced))
+                .font(DeskTypography.detailTitle)
             HStack {
                 Button("Up", systemImage: "arrow.up") { load(URL(fileURLWithPath: directory).deletingLastPathComponent().path) }
                     .disabled(directory == project.path || busy)

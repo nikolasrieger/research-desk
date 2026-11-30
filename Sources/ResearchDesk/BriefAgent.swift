@@ -1216,7 +1216,7 @@ struct BriefAgentPane: View {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text("Conversations").font(.system(size: 25, weight: .light))
+                        Text("Conversations").font(DeskTypography.pageTitle)
                     }
                     Spacer()
                     Button("Refresh", systemImage: "arrow.clockwise") { store.discover(project) }.disabled(store.loadingHosts.contains(project.host))
@@ -1248,7 +1248,7 @@ struct BriefAgentPane: View {
                 let openIDs = Set(store.chats(for: project).map(\.sessionID))
                 let saved = allSaved.filter { matches($0) && !openIDs.contains($0.id) }
                 if !saved.isEmpty {
-                    Text("Saved conversations").font(.system(size: 11)).foregroundStyle(DeskStyle.muted)
+                    Text("Saved conversations").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                     ForEach(saved) { chat in
                         Button {
                             if chat.workspace?.hasPrefix("/") == true || chat.belongs(to: project) {
@@ -1259,7 +1259,7 @@ struct BriefAgentPane: View {
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 5) {
-                                    Text(chat.agent.capitalized + " · " + chat.title).font(.system(size: 12))
+                                    Text(chat.agent.capitalized + " · " + chat.title).font(DeskTypography.control)
                                     Text(chat.modified.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(DeskStyle.muted)
                                     Text(chat.workspace ?? "Unknown working directory").font(.caption.monospaced()).foregroundStyle(DeskStyle.muted).lineLimit(1).truncationMode(.middle)
                                 }
@@ -1271,7 +1271,7 @@ struct BriefAgentPane: View {
                 }
                 if saved.isEmpty && store.chats(for: project).isEmpty {
                     Text(store.loadingHosts.contains(project.host) ? "Loading conversations…" : "No conversations match this filter. Clear search or turn off This workspace only.")
-                        .font(.system(size: 12)).foregroundStyle(DeskStyle.muted).padding(.vertical, 20)
+                        .font(DeskTypography.control).foregroundStyle(DeskStyle.muted).padding(.vertical, 20)
                 }
             }.padding(26)
         }.background(DeskStyle.background)
@@ -1286,7 +1286,7 @@ private struct BriefChatRow: View {
             HStack(spacing: 14) {
                 Circle().fill(chat.running ? DeskStyle.running : chat.hasUnreadReply ? Color.blue : DeskStyle.muted).frame(width: 5, height: 5)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(chat.agent.capitalized + " · " + chat.title).font(.system(size: 12))
+                    Text(chat.agent.capitalized + " · " + chat.title).font(DeskTypography.control)
                     Text(chat.interrupted ? "Interrupted · continue available" : chat.running ? chat.status : "\(chat.replies.count) final responses")
                         .font(.caption).foregroundStyle(DeskStyle.muted)
                 }
@@ -1312,14 +1312,14 @@ private struct BriefInstructionPreview: View {
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             ScrollView {
-                Text(source).font(.system(size: 11)).foregroundStyle(DeskStyle.muted)
+                Text(source).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
             }.frame(maxHeight: 180)
         } label: {
             HStack(spacing: 10) {
                 Text("Last message").font(.system(size: 11, weight: .medium))
                 if !expanded {
-                    Text(preview).font(.system(size: 11)).lineLimit(1).truncationMode(.tail)
+                    Text(preview).font(DeskTypography.caption).lineLimit(1).truncationMode(.tail)
                 }
             }.foregroundStyle(DeskStyle.muted)
         }.padding(.horizontal, 20).padding(.vertical, 12)
@@ -1368,19 +1368,19 @@ struct BriefAgentView: View {
                         BriefInstructionPreview(source: reply.instruction).id(reply.id)
                         if reply.incomplete {
                             Label("Interrupted response · may be incomplete", systemImage: "pause.circle")
-                                .font(.system(size: 11)).foregroundStyle(.orange)
+                                .font(DeskTypography.caption).foregroundStyle(.orange)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 8)
                         }
                         MarkdownPreview(source: reply.markdown, rendersTables: true, linksFilePaths: true).equatable().id(reply.id)
                             .environment(\.openURL, OpenURLAction { openFileLink($0) })
                     } else if session.historyLoadFailed && !session.running && !session.loadingHistory && !session.reloading {
                         VStack(spacing: 12) {
-                            Text("Could not load saved messages").font(.system(size: 12)).foregroundStyle(DeskStyle.muted)
+                            Text("Could not load saved messages").font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
                             Button("Retry") { session.reload() }.buttonStyle(DeskButtonStyle())
                         }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         Text(session.loadingHistory || session.reloading ? "Loading…" : session.running ? "Working…" : session.interrupted ? "Conversation interrupted." : session.hasStoredSession ? "No saved final responses found." : "Write a message to start.")
-                            .font(.system(size: 12)).foregroundStyle(DeskStyle.muted)
+                            .font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     composer
@@ -1600,7 +1600,7 @@ struct BriefAgentView: View {
                         .font(.system(size: 19, weight: .light)).foregroundStyle(DeskStyle.muted)
                         .frame(width: 42, height: 42)
                         .background(Color.white.opacity(0.035), in: Circle())
-                    Text(session.status).font(.system(size: 12)).foregroundStyle(DeskStyle.muted)
+                    Text(session.status).font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
                         .multilineTextAlignment(.center)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if inspector == 0 {
@@ -1611,7 +1611,7 @@ struct BriefAgentView: View {
                             else { Circle().fill(session.error.isEmpty ? DeskStyle.running : .orange).frame(width: 6, height: 6) }
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(!session.error.isEmpty && session.status == session.error ? "Request needs attention" : session.status)
-                                    .font(.system(size: 12, weight: .medium)).textSelection(.enabled)
+                                    .font(DeskTypography.controlLabel).textSelection(.enabled)
                             }
                             Spacer(minLength: 2)
                             if session.running {
@@ -1623,7 +1623,7 @@ struct BriefAgentView: View {
                             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
                         ForEach($session.codexQuestions) { $question in
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(question.prompt).font(.system(size: 12, weight: .medium))
+                                Text(question.prompt).font(DeskTypography.controlLabel)
                                 if !question.options.isEmpty { Text(question.options.joined(separator: " · ")).font(.caption).foregroundStyle(DeskStyle.muted) }
                                 if question.secret { SecureField("Your answer", text: $question.answer).textFieldStyle(DeskFieldStyle()) }
                                 else { TextField("Your answer", text: $question.answer).textFieldStyle(DeskFieldStyle()) }
@@ -1635,7 +1635,7 @@ struct BriefAgentView: View {
                         }
                         ForEach(session.permissions) { permission in
                             VStack(alignment: .leading, spacing: 10) {
-                                Text("Allow \(permission.tool)?").font(.system(size: 12, weight: .medium))
+                                Text("Allow \(permission.tool)?").font(DeskTypography.controlLabel)
                                 Text(permission.detail).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
                                 HStack {
                                     Button("Decline") { session.answer(permission, allow: false) }

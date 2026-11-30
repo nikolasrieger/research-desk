@@ -207,9 +207,9 @@ struct PapersPane: View {
                             ForEach(visible) { paper in
                                 Button { selected = paper.id } label: {
                                     VStack(alignment: .leading, spacing: 5) {
-                                        Text(paper.title).font(.system(size: 12, weight: .medium)).lineLimit(3)
+                                        Text(paper.title).font(DeskTypography.controlLabel).lineLimit(3)
                                         Text(paper.id + (paper.tags.isEmpty ? "" : " · " + paper.tags.joined(separator: ", ")))
-                                            .font(.system(size: 10)).foregroundStyle(DeskStyle.muted).lineLimit(2)
+                                            .font(DeskTypography.small).foregroundStyle(DeskStyle.muted).lineLimit(2)
                                     }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                                         .background { if selected == paper.id { DeskMetalPlate() } }
                                 }.buttonStyle(.plain)
@@ -266,10 +266,10 @@ private struct PaperDetail: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text(paper.title).font(.system(size: 22, weight: .semibold))
-                        Text(paper.authors.joined(separator: ", ")).font(.system(size: 12)).foregroundStyle(DeskStyle.muted)
+                        Text(paper.title).font(DeskTypography.detailTitle)
+                        Text(paper.authors.joined(separator: ", ")).font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
                         Text("arXiv:\(paper.id) · \(paper.year) · \(paper.category)").font(.caption).foregroundStyle(DeskStyle.muted)
-                        Text(paper.abstract).font(.system(size: 14)).lineSpacing(5)
+                        Text(paper.abstract).font(DeskTypography.body).lineSpacing(5)
                         Divider()
                         Text(paper.bibtex).font(.system(size: 11, design: .monospaced))
                     }.textSelection(.enabled).padding(24).frame(maxWidth: 850, alignment: .leading)

@@ -224,7 +224,7 @@ struct StatisticsPane: View {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 14) {
                     DeskSidebarToggle()
-                    Text("Statistics").font(.system(size: 28, weight: .light)).tracking(-0.7)
+                    Text("Statistics").font(DeskTypography.pageTitle)
                     Spacer()
                     Menu {
                         Button { project = nil } label: {
@@ -262,11 +262,11 @@ struct StatisticsPane: View {
                 }
                 VStack(alignment: .leading, spacing: 20) {
                     HStack {
-                        Text(["Jobs", "Compute time", "Time spent", "Tokens"][metric]).font(.system(size: 14, weight: .medium))
+                        Text(["Jobs", "Compute time", "Time spent", "Tokens"][metric]).font(DeskTypography.sectionTitle)
                         Spacer()
                         if loading { ProgressView().controlSize(.small) }
                         Button { year -= 1 } label: { Image(systemName: "chevron.left") }.buttonStyle(.plain)
-                        Text(String(year)).font(.system(size: 12, design: .monospaced)).monospacedDigit()
+                        Text(String(year)).font(DeskTypography.code).monospacedDigit()
                         Button { year += 1 } label: { Image(systemName: "chevron.right") }.buttonStyle(.plain)
                             .disabled(year >= Calendar.current.component(.year, from: Date()))
                     }
@@ -277,12 +277,12 @@ struct StatisticsPane: View {
                         Text("More").padding(.leading, 4)
                         Spacer()
 
-                    }.font(.system(size: 10)).foregroundStyle(DeskStyle.muted)
+                    }.font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
                 }.padding(20).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 12))
                 if let day = shownDay {
                     HStack(alignment: .top, spacing: 32) {
                         VStack(alignment: .leading, spacing: 7) {
-                            Text(day.date.formatted(date: .complete, time: .omitted)).font(.system(size: 14, weight: .medium))
+                            Text(day.date.formatted(date: .complete, time: .omitted)).font(DeskTypography.sectionTitle)
                             Text("\(day.jobs) jobs · \(String(format: "%.2f", day.selectedSeconds / 3600)) h spent · \(day.tokens.formatted()) tokens")
                                 .font(.caption).foregroundStyle(DeskStyle.muted)
                         }
@@ -302,7 +302,7 @@ struct StatisticsPane: View {
                         }
                     }
                     if !store.error.isEmpty { Text(store.error) }
-                }.font(.system(size: 10)).foregroundStyle(DeskStyle.muted)
+                }.font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
         }.background(DeskStyle.background)
         }
@@ -367,7 +367,7 @@ struct StatisticsPane: View {
         HStack(spacing: 24) {
             ForEach(Array(zip(["GPU", "CPU", "Unclassified"], [gpu, cpu, unknown])), id: \.0) { name, value in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(name).font(.system(size: 10)).foregroundStyle(DeskStyle.muted)
+                    Text(name).font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
                     Text(String(format: "%.2f h", value / 3600)).font(.system(size: 16, weight: .light, design: .monospaced))
                 }
             }

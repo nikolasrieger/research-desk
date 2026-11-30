@@ -95,7 +95,7 @@ struct ResearchIdeasPane: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Research ideas").font(.system(size: 25, weight: .medium))
+            Text("Research ideas").font(DeskTypography.pageTitle)
             HStack(spacing: 12) {
                 Image(systemName: "plus").foregroundStyle(DeskStyle.muted)
                 TextField("Add a research idea…", text: $draft).textFieldStyle(.plain).onSubmit(addIdea)
@@ -114,7 +114,7 @@ struct ResearchIdeasPane: View {
                                         .font(.system(size: 18)).foregroundStyle(idea.completed == true ? DeskStyle.running : DeskStyle.muted)
                                 }.buttonStyle(.plain).accessibilityLabel(idea.completed == true ? "Mark incomplete" : "Mark complete")
                                 TextField("Idea", text: titleBinding(idea.id)).textFieldStyle(.plain)
-                                    .font(.system(size: 14)).strikethrough(idea.completed == true)
+                                    .font(DeskTypography.body).strikethrough(idea.completed == true)
                                     .foregroundStyle(idea.completed == true ? DeskStyle.muted : DeskStyle.accent)
                                 Button { selection = selection == idea.id ? nil : idea.id } label: {
                                     Image(systemName: "note.text")
@@ -147,7 +147,7 @@ struct ResearchIdeasPane: View {
             .sheet(isPresented: $showSetup) {
                 if let index {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text(ideas[index].title).font(.system(size: 20, weight: .medium))
+                        Text(ideas[index].title).font(DeskTypography.detailTitle)
                     VStack(alignment: .leading, spacing: 12) {
                         Picker("Connection", selection: field(\.host)) {
                             Text("This Mac").tag("")

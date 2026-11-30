@@ -108,19 +108,19 @@ struct MarkdownPreview: View, Equatable {
                     switch block.kind {
                     case .heading(let level):
                         inline(block.text)
-                            .font(.system(size: level == 1 ? 27 : level == 2 ? 22 : 17, weight: .bold, design: .monospaced))
+                            .font(DeskTypography.markdownHeading(level))
                             .padding(.top, level == 1 ? 10 : 4)
                     case .paragraph:
-                        inline(block.text).font(.system(size: 14, design: .monospaced)).lineSpacing(5)
+                        inline(block.text).font(DeskTypography.markdownBody).lineSpacing(5)
                     case .bullet:
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text("•").foregroundStyle(DeskStyle.accent)
-                            inline(block.text).font(.system(size: 14, design: .monospaced)).lineSpacing(4)
+                            Text("•").font(DeskTypography.markdownBody).foregroundStyle(DeskStyle.accent)
+                            inline(block.text).font(DeskTypography.markdownBody).lineSpacing(4)
                         }
                     case .quote:
                         HStack(alignment: .top, spacing: 12) {
                             RoundedRectangle(cornerRadius: 2).fill(DeskStyle.accent.opacity(0.45)).frame(width: 3)
-                            inline(block.text).font(.system(size: 14, design: .monospaced)).foregroundStyle(DeskStyle.muted)
+                            inline(block.text).font(DeskTypography.markdownBody).foregroundStyle(DeskStyle.muted)
                         }.padding(.vertical, 3)
                     case .code:
                         MarkdownCodeBlock(text: block.text, scrollsHorizontally: rendersTables)
@@ -132,7 +132,7 @@ struct MarkdownPreview: View, Equatable {
                                     GridRow {
                                         ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
                                             inline(MarkdownTableLayout.cellText(cell))
-                                                .font(.system(size: 12, weight: rowIndex == 0 ? .semibold : .regular))
+                                                .font(.system(size: 12, weight: rowIndex == 0 ? .semibold : .regular, design: .monospaced))
                                                 .lineLimit(nil)
                                                 .frame(width: widths[column], alignment: .topLeading)
                                                 .fixedSize(horizontal: false, vertical: true)
@@ -225,7 +225,7 @@ enum MarkdownTableLayout {
         return (0..<count).map { column in
             let widest = rows.filter { $0.indices.contains(column) }.flatMap {
                 cellText($0[column]).components(separatedBy: .newlines)
-            }.map { ($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width }.max() ?? 0
+            }.map { ($0 as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)]).width }.max() ?? 0
             return min(260, max(90, ceil(widest)))
         }
     }
@@ -278,19 +278,19 @@ private struct MarkdownCodeBlock: View {
                     copied = NSPasteboard.general.setString(text, forType: .string)
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10)).frame(width: 24, height: 24)
+                        .font(DeskTypography.small).frame(width: 24, height: 24)
                 }.buttonStyle(.plain).foregroundStyle(DeskStyle.muted)
                     .help(copied ? "Copied" : "Copy code")
                     .accessibilityLabel(copied ? "Copied code" : "Copy code")
             }.padding(.horizontal, 6).padding(.top, 4)
             if scrollsHorizontally {
                 MarkdownOverflowScroll {
-                    Text(text).font(.system(size: 12, design: .monospaced))
+                    Text(text).font(DeskTypography.code)
                         .fixedSize(horizontal: true, vertical: true)
                         .padding(.horizontal, 15).padding(.bottom, 15)
                 }
             } else {
-                Text(text).font(.system(size: 12, design: .monospaced))
+                Text(text).font(DeskTypography.code)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 15).padding(.bottom, 15)
             }

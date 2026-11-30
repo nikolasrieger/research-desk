@@ -385,7 +385,7 @@ struct FilesPane: View {
                     Button { browser.up() } label: { Image(systemName: "arrow.left") }
                         .buttonStyle(DeskButtonStyle(compact: true)).disabled(!browser.canGoUp).help("Parent folder")
                     Text(browser.directory == browser.project.path ? browser.project.name : URL(fileURLWithPath: browser.directory).lastPathComponent)
-                        .font(.system(size: 12, weight: .medium)).lineLimit(1)
+                        .font(DeskTypography.controlLabel).lineLimit(1)
                         .filePathHover(fullPath(browser.directory), id: "folder", hovered: $hoveredPathID)
                     Spacer(minLength: 0)
                     Button { browser.load(browser.directory) } label: { Image(systemName: "arrow.clockwise") }
@@ -402,7 +402,7 @@ struct FilesPane: View {
                                     Image(systemName: entry.directory ? "folder" : "doc.text")
                                         .foregroundStyle(DeskStyle.muted)
                                         .frame(width: 16)
-                                    Text(entry.name).font(.system(size: 12)).lineLimit(1)
+                                    Text(entry.name).font(DeskTypography.control).lineLimit(1)
                                     Spacer()
                                     if entry.directory { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(DeskStyle.muted) }
                                     if FileBrowserIO.isUncommitted(path, directory: entry.directory, changes: browser.uncommittedPaths) {
@@ -456,7 +456,7 @@ struct FilesPane: View {
                     let bounds = geometry[target.bounds]
                     let width = min(560, max(180, geometry.size.width - 24))
                     Text(target.path)
-                        .font(.system(size: 11)).foregroundStyle(DeskStyle.accent)
+                        .font(DeskTypography.caption).foregroundStyle(DeskStyle.accent)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 11).padding(.vertical, 8)
                         .frame(width: width, alignment: .leading)
@@ -516,7 +516,7 @@ struct FilesPane: View {
                         ScrollView([.horizontal, .vertical]) {
                             let shown = String(text.prefix(300_000))
                             Text(shown)
-                                .font(.system(size: 12, design: .monospaced))
+                                .font(DeskTypography.code)
                                 .frame(maxWidth: .infinity, alignment: .topLeading)
                                 .textSelection(.enabled).padding(18)
                         }
@@ -528,7 +528,7 @@ struct FilesPane: View {
             }
         } else {
             Text("Select a file")
-                .font(.system(size: 12, design: .monospaced))
+                .font(DeskTypography.code)
                 .foregroundStyle(DeskStyle.muted)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

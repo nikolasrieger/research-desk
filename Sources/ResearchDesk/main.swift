@@ -155,7 +155,7 @@ struct DeskTab: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Text(title).font(.system(size: 12, weight: .regular))
+                Text(title).font(DeskTypography.control)
             }
             .foregroundStyle(selected ? DeskStyle.accent : DeskStyle.muted)
             .padding(.horizontal, 14).frame(height: 35)
@@ -177,7 +177,7 @@ struct DeskTab: View {
 struct DeskFieldStyle: TextFieldStyle {
     func _body(configuration: TextField<Self._Label>) -> some View {
         configuration.textFieldStyle(.plain)
-            .font(.system(size: 12))
+            .font(DeskTypography.control)
             .padding(.horizontal, 10).frame(height: 32)
             .background(DeskStyle.background.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
@@ -189,11 +189,11 @@ struct DeskMenuLabel: View {
     var symbol: String? = nil
     var body: some View {
         HStack(spacing: 7) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 11)) }
+            if let symbol { Image(systemName: symbol).font(DeskTypography.caption) }
             Text(title).lineLimit(1)
             Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(DeskStyle.muted)
         }
-        .font(.system(size: 12)).foregroundStyle(DeskStyle.accent)
+        .font(DeskTypography.control).foregroundStyle(DeskStyle.accent)
         .padding(.horizontal, 10).frame(height: 30)
         .background(Color.white.opacity(0.025), in: RoundedRectangle(cornerRadius: 8))
         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
@@ -1009,6 +1009,7 @@ enum Command {
     @StateObject private var model = DeskModel()
     @StateObject private var statistics = StatisticsStore.shared
     @State private var showUsage = false
+    @AppStorage("petVisible", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var petVisible = true
     @AppStorage("sidebarHidden", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var sidebarHidden = false
     var body: some Scene {
         WindowGroup("Research Desk") {
@@ -1045,7 +1046,7 @@ enum Command {
                     }.buttonStyle(DeskSidebarRowStyle(selected: model.statisticsSelected))
                         .padding(.horizontal, 12).padding(.bottom, 18)
                     HStack(spacing: 7) {
-                        Text("Workspaces").font(.system(size: 12, weight: .medium))
+                        Text("Workspaces").font(DeskTypography.controlLabel)
                         Text("\(model.projects.count)")
                             .font(.system(size: 10, weight: .medium, design: .rounded))
                             .padding(.horizontal, 6).padding(.vertical, 2)
@@ -1058,13 +1059,13 @@ enum Command {
                         ForEach(model.projects) { project in
                                 HStack(spacing: 11) {
                                     Image(systemName: project.isRemote ? "network" : "folder.fill")
-                                        .font(.system(size: 14))
+                                        .font(DeskTypography.body)
                                         .foregroundStyle(model.selected == project.id && !model.paperSelected && !model.ideasSelected && !model.statisticsSelected ? DeskStyle.accent : DeskStyle.muted)
                                         .frame(width: 19)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(project.name).font(.system(size: 13, weight: model.selected == project.id && !model.paperSelected && !model.ideasSelected && !model.statisticsSelected ? .medium : .regular)).lineLimit(1)
                                         if project.isRemote {
-                                            Text(project.host).font(.system(size: 10)).foregroundStyle(DeskStyle.muted).lineLimit(1)
+                                            Text(project.host).font(DeskTypography.small).foregroundStyle(DeskStyle.muted).lineLimit(1)
                                         }
                                     }
                                     Spacer(minLength: 2)
@@ -1092,6 +1093,7 @@ enum Command {
                         }
                         }.padding(.horizontal, 12)
                     }
+                    if petVisible { DeskPetActivityView(pet: DeskPet.teacupHedgehog, model: model) }
                     if !model.storageError.isEmpty {
                         DeskErrorBanner(message: model.storageError, title: "Could not save workspace")
                             .padding(.horizontal, 10).padding(.bottom, 8)
@@ -1101,15 +1103,16 @@ enum Command {
                             Button("PaperDaily", systemImage: "book.closed") { model.selectPaperWorkspace() }
                             Divider()
                             Button("Usage & settings…", systemImage: "chart.bar") { showUsage = true }
+                            Toggle("Show desk pet", isOn: $petVisible)
                             Divider()
                             Button("Open local folder…", systemImage: "folder.badge.plus") { model.addLocal() }
                             Button("New SSH connection…", systemImage: "network") { model.prepareRemote() }
                         } label: {
                             HStack(spacing: 9) {
                                 Image(systemName: "gearshape").font(.system(size: 17, weight: .medium))
-                                Text("Settings").font(.system(size: 14, weight: .medium))
+                                Text("Settings").font(DeskTypography.sectionTitle)
                                 Spacer()
-                                Image(systemName: "ellipsis").font(.system(size: 12))
+                                Image(systemName: "ellipsis").font(DeskTypography.control)
                             }
                             .foregroundStyle(DeskStyle.muted)
                             .padding(.horizontal, 14).frame(height: 46)
@@ -1320,7 +1323,7 @@ struct ProjectDetail: View {
                         }
                     Spacer()
                 }
-            }.font(.system(size: 11)).foregroundStyle(DeskStyle.muted)
+            }.font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                 .padding(.horizontal, 24).frame(height: 32)
                 .background { DeskMetalSurface() }
         }
@@ -1355,7 +1358,7 @@ struct ProjectDetail: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
                             DeskEyebrow(title: "Agent workspace")
-                            Text("Pick up where you left off.").font(.system(size: 25, weight: .light)).tracking(-0.7)
+                            Text("Pick up where you left off.").font(DeskTypography.pageTitle)
                             
                         }
                         Spacer()
@@ -1384,7 +1387,7 @@ struct ProjectDetail: View {
                                 }
                             } label: {
                                 Text(agentFilter == "all" ? "All agents" : agentFilter.capitalized)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(DeskTypography.controlLabel)
                             }.menuStyle(.borderlessButton).fixedSize().padding(.horizontal, 10)
                                 .accessibilityLabel("Filter by agent")
                             Button { favoritesOnly.toggle() } label: {
@@ -1398,7 +1401,7 @@ struct ProjectDetail: View {
                             .sorted { $0.modified > $1.modified }
                         if recent.isEmpty {
                             Text(favoritesOnly ? "No favorite sessions match this filter." : "Sessions saved by Codex or Claude will appear here.")
-                                .font(.system(size: 12)).foregroundStyle(DeskStyle.muted)
+                                .font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(17)
                                 
@@ -1411,14 +1414,14 @@ struct ProjectDetail: View {
                                             Image(systemName: saved.agent == "codex" ? "chevron.left.forwardslash.chevron.right" : "terminal")
                                                 .foregroundStyle(DeskStyle.accent).frame(width: 18)
                                             VStack(alignment: .leading, spacing: 3) {
-                                                Text(saved.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                                                Text(saved.title).font(DeskTypography.controlLabel).lineLimit(1)
                                                 Text("\(saved.agent.capitalized) · \(saved.belongs(to: project) ? project.name : saved.locationLabel)")
-                                                    .font(.system(size: 11)).foregroundStyle(DeskStyle.muted).lineLimit(1)
+                                                    .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted).lineLimit(1)
                                             }
                                             Spacer()
                                             Text(saved.modified.formatted(date: .abbreviated, time: .shortened))
-                                                .font(.system(size: 11)).foregroundStyle(DeskStyle.muted)
-                                            Image(systemName: "arrow.up.right").font(.system(size: 10)).foregroundStyle(DeskStyle.muted)
+                                                .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                                            Image(systemName: "arrow.up.right").font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
                                             }
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .padding(.leading, 16).padding(.vertical, 12)
@@ -1514,7 +1517,7 @@ struct ProjectDetail: View {
                             }
                         }
                     }
-                } label: { Text("Resume").font(.system(size: 12, weight: .medium))
+                } label: { Text("Resume").font(DeskTypography.controlLabel)
                         .padding(.horizontal, 8).padding(.vertical, 5)
                 }
                     .menuStyle(.borderlessButton).fixedSize()
