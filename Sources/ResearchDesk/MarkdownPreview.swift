@@ -117,16 +117,16 @@ struct MarkdownPreview: View, Equatable {
                             .font(DeskTypography.markdownHeading(level))
                             .padding(.top, level == 1 ? 10 : 4)
                     case .paragraph:
-                        inline(block.text).font(DeskTypography.markdownBody).lineSpacing(5)
+                        prose(block.text)
                     case .bullet:
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text("•").font(DeskTypography.markdownBody).foregroundStyle(DeskStyle.accent)
-                            inline(block.text).font(DeskTypography.markdownBody).lineSpacing(4)
+                            prose(block.text)
                         }
                     case .quote:
                         HStack(alignment: .top, spacing: 12) {
                             RoundedRectangle(cornerRadius: 2).fill(DeskStyle.accent.opacity(0.45)).frame(width: 3)
-                            inline(block.text).font(DeskTypography.markdownBody).foregroundStyle(DeskStyle.muted)
+                            prose(block.text).foregroundStyle(DeskStyle.muted)
                         }.padding(.vertical, 3)
                     case .math:
                         MarkdownFormulaView(source: block.text)
@@ -167,6 +167,14 @@ struct MarkdownPreview: View, Equatable {
         }
     }
 
+    @ViewBuilder private func prose(_ source: String) -> some View {
+        if MarkdownMathParser.containsInlineMath(source) {
+            MarkdownFormulaView(source: source, display: false)
+        } else {
+            inline(source).font(DeskTypography.markdownBody).lineSpacing(5)
+        }
+    }
+
     private func inline(_ source: String) -> Text {
         let key = ((linksFilePaths ? "links:" : "plain:") + source) as NSString
         if let value = MarkdownRenderCache.shared.inline.object(forKey: key) {
@@ -182,6 +190,23 @@ struct MarkdownPreview: View, Equatable {
 
 /// Parse only complete display-math blocks, leaving unclosed delimiters as text.
 enum MarkdownMathParser {
+    static func containsInlineMath(_ text: String) -> Bool {
+        // Require a complete, non-whitespace expression; ignore escaped dollars and code spans.
+        var inCode = false, escaped = false
+        let characters = Array(text)
+        var start: Int? = nil
+        for index in characters.indices {
+            let char = characters[index]
+            if escaped { escaped = false; continue }
+            if char == "\\" { escaped = true; continue }
+            if char == "`" { inCode.toggle(); start = nil; continue }
+            guard !inCode, char == "$" else { continue }
+            if let first = start, index > first + 1,
+               !characters[first + 1].isWhitespace, !characters[index - 1].isWhitespace { return true }
+            start = index
+        }
+        return false
+    }
     static func parse(_ lines: [String], at index: Int) -> (source: String, consumed: Int)? {
         guard lines.indices.contains(index) else { return nil }
         let first = lines[index].trimmingCharacters(in: .whitespaces)

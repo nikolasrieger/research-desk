@@ -4,16 +4,18 @@ import WebKit
 /// Render locally with bundled KaTeX; formulas never leave the device.
 struct MarkdownFormulaView: View {
     let source: String
+    var display = true
     @State private var height: CGFloat = 60
     var body: some View {
-        FormulaWebView(source: source, height: $height)
-            .frame(height: height)
+        FormulaWebView(source: source, display: display, height: $height)
+            .frame(maxWidth: .infinity).frame(height: height)
             .accessibilityLabel("Formula: " + source)
     }
 }
 
 private struct FormulaWebView: NSViewRepresentable {
     let source: String
+    let display: Bool
     @Binding var height: CGFloat
 
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
@@ -24,6 +26,7 @@ private struct FormulaWebView: NSViewRepresentable {
         view.setValue(false, forKey: "drawsBackground")
         view.navigationDelegate = context.coordinator
         context.coordinator.source = source
+        context.coordinator.display = display
         if let directory = Bundle.module.resourceURL?.appendingPathComponent("Math", isDirectory: true) {
             view.loadFileURL(directory.appendingPathComponent("formula.html"), allowingReadAccessTo: directory)
         }
@@ -46,6 +49,7 @@ private struct FormulaWebView: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var height: Binding<CGFloat>
         var source = ""
+        var display = true
         var loaded = false
         init(height: Binding<CGFloat>) { self.height = height }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -55,7 +59,7 @@ private struct FormulaWebView: NSViewRepresentable {
         func render(in view: WKWebView) {
             guard let data = try? JSONSerialization.data(withJSONObject: [source]),
                   let array = String(data: data, encoding: .utf8) else { return }
-            view.evaluateJavaScript("window.renderFormula(" + array + "[0])", completionHandler: nil)
+            view.evaluateJavaScript("window.renderFormula(" + array + "[0], " + (display ? "true" : "false") + ")", completionHandler: nil)
         }
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let value = message.body as? NSNumber else { return }

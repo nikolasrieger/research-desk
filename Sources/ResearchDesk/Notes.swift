@@ -133,6 +133,11 @@ struct NotesPane: View {
     @State private var chooseImage = false
     @State private var linkedPath: String?
     @State private var findRequest: NoteFindRequest?
+    @State private var showFind = false
+    @State private var showReplace = false
+    @State private var query = ""
+    @State private var replacement = ""
+    @FocusState private var searchFocused: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -140,15 +145,16 @@ struct NotesPane: View {
                 Spacer()
                 Button("Edit") { preview = false }.buttonStyle(DeskButtonStyle(prominent: !preview, compact: true))
                 Button("Preview") { preview = true }.buttonStyle(DeskButtonStyle(prominent: preview, compact: true))
-                Button("Find", systemImage: "magnifyingglass") { openFind(replace: false) }
+                Button { openFind(replace: false) } label: { Image(systemName: "magnifyingglass") }
                     .keyboardShortcut("f", modifiers: .command)
-                    .buttonStyle(DeskButtonStyle(compact: true))
-                Button("Replace", systemImage: "text.badge.checkmark") { openFind(replace: true) }
+                    .buttonStyle(DeskButtonStyle(compact: true)).help("Find in notes (⌘F)")
+                Button("Replace") { openFind(replace: true) }
                     .keyboardShortcut("f", modifiers: [.command, .option])
-                    .buttonStyle(DeskButtonStyle(compact: true))
+                    .hidden().frame(width: 0, height: 0)
                 Button("Add image", systemImage: "photo.badge.plus") { chooseImage = true }.buttonStyle(DeskButtonStyle(compact: true))
                 ConsolePasteMenu(text: model.notes[project.id] ?? "", project: project, model: model, showAgent: showAgent, showTerminal: showTerminal)
             }
+            if showFind { findBar }
             if preview {
                 MarkdownPreview(source: model.notes[project.id] ?? "", rendersTables: true, linksFilePaths: true)
                     .environment(\.openURL, OpenURLAction { url in
@@ -179,19 +185,72 @@ struct NotesPane: View {
             }
     }
 
+    private var findBar: some View {
+        let count = NoteSearch.ranges(in: model.notes[project.id] ?? "", query: query).count
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(DeskStyle.muted)
+                TextField("Find in notes", text: $query).textFieldStyle(.plain)
+                    .focused($searchFocused).onSubmit { sendFind(.next) }
+                    .onChange(of: query) { _, _ in sendFind(.first) }
+                Text(query.isEmpty ? "" : count == 1 ? "1 match" : "\(count) matches")
+                    .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                Button { sendFind(.previous) } label: { Image(systemName: "chevron.up") }.help("Previous match")
+                    .disabled(count == 0)
+                Button { sendFind(.next) } label: { Image(systemName: "chevron.down") }.help("Next match")
+                    .disabled(count == 0)
+                Button { showReplace.toggle() } label: { Image(systemName: "arrow.left.arrow.right") }
+                    .foregroundStyle(showReplace ? DeskStyle.highlight : DeskStyle.muted).help("Show replace")
+                Button { showFind = false } label: { Image(systemName: "xmark") }.help("Close find")
+            }
+            if showReplace {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.left.arrow.right").foregroundStyle(DeskStyle.muted)
+                    TextField("Replace with", text: $replacement).textFieldStyle(.plain)
+                    Button("Replace") { sendFind(.replace) }.disabled(count == 0)
+                    Button("Replace all") { sendFind(.replaceAll) }.disabled(count == 0)
+                }
+            }
+        }
+        .font(DeskTypography.control)
+        .buttonStyle(DeskButtonStyle(compact: true))
+        .padding(10)
+        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DeskStyle.edge, lineWidth: 1))
+    }
     private func openFind(replace: Bool) {
-        preview = false
-        findRequest = NoteFindRequest(replace: replace)
+        preview = false; showFind = true; showReplace = replace
+        searchFocused = true
+    }
+    private func sendFind(_ action: NoteFindRequest.Action) {
+        findRequest = NoteFindRequest(action: action, query: query, replacement: replacement)
     }
 }
 
 
 struct NoteFindRequest: Equatable {
+    enum Action { case first, next, previous, replace, replaceAll }
     let id = UUID()
-    let replace: Bool
+    let action: Action
+    let query: String
+    let replacement: String
 }
 
-/// Native find bar supplies highlighted matches, navigation, replace and undo.
+enum NoteSearch {
+    static func ranges(in text: String, query: String) -> [NSRange] {
+        guard !query.isEmpty else { return [] }
+        let source = text as NSString
+        var result: [NSRange] = [], position = 0
+        while position < source.length {
+            let found = source.range(of: query, options: [.caseInsensitive], range: NSRange(location: position, length: source.length - position))
+            guard found.location != NSNotFound, found.length > 0 else { break }
+            result.append(found); position = NSMaxRange(found)
+        }
+        return result
+    }
+}
+
+/// Native text editing preserves selection and undo for the styled find bar.
 struct NotesEditor: NSViewRepresentable {
     @Binding var text: String
     let findRequest: NoteFindRequest?
@@ -208,8 +267,6 @@ struct NotesEditor: NSViewRepresentable {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
         editor.allowsUndo = true
-        editor.usesFindBar = true
-        editor.isIncrementalSearchingEnabled = true
         editor.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         editor.textColor = .textColor
         editor.textContainerInset = NSSize(width: 5, height: 7)
@@ -228,10 +285,7 @@ struct NotesEditor: NSViewRepresentable {
             coordinator.lastRequest = request.id
             DispatchQueue.main.async { [weak editor] in
                 guard let editor, editor.window != nil else { return }
-                editor.window?.makeFirstResponder(editor)
-                let sender = NSMenuItem()
-                sender.tag = (request.replace ? NSTextFinder.Action.showReplaceInterface : .showFindInterface).rawValue
-                editor.performTextFinderAction(sender)
+                coordinator.perform(request, in: editor)
             }
         }
     }
@@ -240,6 +294,36 @@ struct NotesEditor: NSViewRepresentable {
         var parent: NotesEditor
         var lastRequest: UUID?
         init(_ parent: NotesEditor) { self.parent = parent }
+        @MainActor func perform(_ request: NoteFindRequest, in editor: NSTextView) {
+            var ranges = NoteSearch.ranges(in: editor.string, query: request.query)
+            guard !ranges.isEmpty else { return }
+            let selected = editor.selectedRange()
+            switch request.action {
+            case .replaceAll:
+                let source = editor.string as NSString
+                let mutable = NSMutableString(string: editor.string)
+                for range in ranges.reversed() { mutable.replaceCharacters(in: range, with: request.replacement) }
+                let full = NSRange(location: 0, length: source.length)
+                if editor.shouldChangeText(in: full, replacementString: mutable as String) {
+                    editor.textStorage?.replaceCharacters(in: full, with: mutable as String); editor.didChangeText()
+                }
+                return
+            case .replace:
+                if ranges.contains(selected), editor.shouldChangeText(in: selected, replacementString: request.replacement) {
+                    editor.textStorage?.replaceCharacters(in: selected, with: request.replacement); editor.didChangeText()
+                    ranges = NoteSearch.ranges(in: editor.string, query: request.query)
+                    guard !ranges.isEmpty else { return }
+                }
+            default: break
+            }
+            let target: NSRange
+            switch request.action {
+            case .first: target = ranges[0]
+            case .previous: target = ranges.last(where: { $0.location < selected.location }) ?? ranges.last!
+            default: target = ranges.first(where: { $0.location >= NSMaxRange(selected) }) ?? ranges[0]
+            }
+            editor.setSelectedRange(target); editor.scrollRangeToVisible(target)
+        }
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView, parent.text != editor.string else { return }
             parent.text = editor.string

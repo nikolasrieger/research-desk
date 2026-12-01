@@ -1186,11 +1186,10 @@ struct BriefAgentPane: View {
     @ObservedObject private var store = BriefAgentStore.shared
     @State private var selected: BriefAgentModel?
     @State private var search = ""
-    @State private var currentWorkspaceOnly = false
     @State private var restoredSelection = false
     @State private var newAgent = "claude"
     private func matches(_ chat: SavedAgentSession) -> Bool {
-        (!currentWorkspaceOnly || chat.belongs(to: project)) && (search.isEmpty || (chat.title + " " + (chat.workspace ?? "") + " " + chat.id).localizedCaseInsensitiveContains(search))
+        search.isEmpty || (chat.title + " " + (chat.workspace ?? "") + " " + chat.id).localizedCaseInsensitiveContains(search)
     }
     var body: some View {
         Group {
@@ -1236,13 +1235,8 @@ struct BriefAgentPane: View {
                     Button("New conversation", systemImage: "plus") { selected = store.create(for: project, agent: newAgent) }
                         .buttonStyle(DeskButtonStyle(prominent: true))
                 }.buttonStyle(DeskButtonStyle())
-                HStack {
-                    TextField("Search conversations, folders, or session IDs", text: $search).textFieldStyle(DeskFieldStyle())
-                    Toggle("This workspace only", isOn: $currentWorkspaceOnly).toggleStyle(.checkbox).font(.caption)
-                }
+                TextField("Search conversations, folders, or session IDs", text: $search).textFieldStyle(DeskFieldStyle())
                 let allSaved = store.savedChats[project.host] ?? []
-                Text("Claude Code, Codex & Gemini · \(project.isRemote ? project.host : "This Mac") · \(allSaved.count) saved conversations")
-                    .font(.caption).foregroundStyle(DeskStyle.muted)
                 if !store.discoveryError.isEmpty {
                     HStack(alignment: .top) {
                         DeskErrorBanner(message: store.discoveryError, title: "Could not load conversations")
@@ -1251,14 +1245,13 @@ struct BriefAgentPane: View {
                     }
                 }
                 ForEach(store.chats(for: project).filter { chat in
-                    (!currentWorkspaceOnly || chat.project.path == project.path) && (search.isEmpty || (chat.title + " " + chat.project.path).localizedCaseInsensitiveContains(search))
+                    search.isEmpty || (chat.title + " " + chat.project.path).localizedCaseInsensitiveContains(search)
                 }, id: \.id) { chat in
                     BriefChatRow(chat: chat) { selected = chat }
                 }
                 let openIDs = Set(store.chats(for: project).map(\.sessionID))
                 let saved = allSaved.filter { matches($0) && !openIDs.contains($0.id) }
                 if !saved.isEmpty {
-                    Text("Saved conversations").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                     ForEach(saved) { chat in
                         Button {
                             if chat.workspace?.hasPrefix("/") == true || chat.belongs(to: project) {
@@ -1280,7 +1273,7 @@ struct BriefAgentPane: View {
                     }
                 }
                 if saved.isEmpty && store.chats(for: project).isEmpty {
-                    Text(store.loadingHosts.contains(project.host) ? "Loading conversations…" : "No conversations match this filter. Clear search or turn off This workspace only.")
+                    Text(store.loadingHosts.contains(project.host) ? "Loading conversations…" : "No conversations match your search.")
                         .font(DeskTypography.control).foregroundStyle(DeskStyle.muted).padding(.vertical, 20)
                 }
             }.padding(26)

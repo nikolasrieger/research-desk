@@ -250,7 +250,6 @@ struct StatisticsPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 14) {
-                    DeskSidebarToggle()
                     Text("Statistics").font(DeskTypography.pageTitle)
                     Spacer()
                     Menu {
@@ -261,23 +260,34 @@ struct StatisticsPane: View {
                         Divider()
                         ForEach(store.projects) { item in
                             Button { project = item.id } label: {
-                                let title = item.name + (item.host.isEmpty ? "" : " · " + item.host)
+                                let title = item.name
                                 if project == item.id { Label(title, systemImage: "checkmark") }
                                 else { Text(title) }
                             }
                         }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "line.3.horizontal.decrease").foregroundStyle(DeskStyle.muted)
-                            Text(store.projects.first { $0.id == project }?.name ?? "All projects")
-                                .lineLimit(1).truncationMode(.middle)
-                            Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(DeskStyle.muted)
-                        }.font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(DeskStyle.accent).padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DeskStyle.edge, lineWidth: 0.5))
+                        HStack(spacing: 10) {
+                            Image(systemName: "square.stack.3d.up")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(DeskStyle.highlight)
+                                .frame(width: 29, height: 29)
+                                .background(DeskStyle.highlight.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("PROJECT").font(.system(size: 9, weight: .semibold)).tracking(0.7)
+                                    .foregroundStyle(DeskStyle.muted)
+                                Text(store.projects.first { $0.id == project }?.name ?? "All projects")
+                                    .font(DeskTypography.controlLabel).lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .semibold)).foregroundStyle(DeskStyle.muted)
+                        }
+                        .foregroundStyle(DeskStyle.accent).padding(.horizontal, 10).padding(.vertical, 7)
+                        .frame(minWidth: 155, maxWidth: 230)
+                        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 11))
+                        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(DeskStyle.edge, lineWidth: 1))
                     }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 220, alignment: .trailing).help("Filter statistics by project")
+                        .help("Filter statistics by project")
                     Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
                         .buttonStyle(DeskButtonStyle(compact: true)).disabled(loading).help("Refresh job and token statistics")
                 }
@@ -314,10 +324,7 @@ struct StatisticsPane: View {
                                 .font(.caption).foregroundStyle(DeskStyle.muted)
                         }
                         Spacer()
-                        breakdown(day.gpuSeconds, day.cpuSeconds, day.unknownSeconds)
                     }.padding(.horizontal, 4)
-                } else {
-                    breakdown(days.reduce(0) { $0 + $1.gpuSeconds }, days.reduce(0) { $0 + $1.cpuSeconds }, days.reduce(0) { $0 + $1.unknownSeconds })
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -389,16 +396,6 @@ struct StatisticsPane: View {
                 }
             }.padding(.bottom, 4)
         }.frame(height: 7 * side + 47)
-    }
-    private func breakdown(_ gpu: Double, _ cpu: Double, _ unknown: Double) -> some View {
-        HStack(spacing: 24) {
-            ForEach(Array(zip(["GPU", "CPU", "Unclassified"], [gpu, cpu, unknown])), id: \.0) { name, value in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(name).font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
-                    Text(String(format: "%.2f h", value / 3600)).font(.system(size: 16, weight: .light, design: .monospaced))
-                }
-            }
-        }
     }
     private func rebuild() { days = store.days(year: year, project: project) }
     private func refresh() async {

@@ -21,6 +21,14 @@ final class ResearchProjectSetupTests: XCTestCase {
         XCTAssertEqual(restored[0].completed, true)
         XCTAssertEqual(restored[0].projectID, ideas[0].projectID)
     }
+    func testMultilineIdeaTitleMovesDetailsIntoNotesWithoutLosingExistingNotes() {
+        var idea = ResearchIdea(title: "A short title\nFirst detail\nSecond detail", note: "Earlier notes")
+        idea.separateTitleAndNotes()
+        XCTAssertEqual(idea.title, "A short title")
+        XCTAssertEqual(idea.note, "First detail\nSecond detail\n\nEarlier notes")
+        idea.separateTitleAndNotes()
+        XCTAssertEqual(idea.note, "First detail\nSecond detail\n\nEarlier notes")
+    }
     func testRejectsTraversalAndRelativeParent() {
         for folder in ["", ".", "..", "../escape", "a/b"] {
             XCTAssertThrowsError(try ResearchProjectSetup.validate(folder: folder, parent: "/tmp"))

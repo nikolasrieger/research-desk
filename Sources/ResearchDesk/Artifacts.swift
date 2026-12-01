@@ -134,9 +134,66 @@ struct ArtifactsPane: View {
     @State private var reload = 0
     @State private var request = UUID()
     @State private var previewCancellation: PreviewCancellation?
+    @State private var recent: [String] = []
+    @State private var selectedPath: String?
+    @AppStorage("artifactSidebarVisible", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var sidebarVisible = true
+    private let defaults = UserDefaults(suiteName: WorkspaceStorage.domain) ?? .standard
     var body: some View {
+        HStack(spacing: 0) {
+            if sidebarVisible {
+                recentSidebar
+                Rectangle().fill(DeskStyle.edge).frame(width: 1)
+            }
+            artifactContent
+        }.background(DeskStyle.background)
+            .task(id: project.id) { recent = ArtifactHistory.load(project: project, defaults: defaults) }
+    }
+    private var recentSidebar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Recent artifacts").font(DeskTypography.controlLabel).foregroundStyle(DeskStyle.muted)
+                .padding(.horizontal, 12).padding(.top, 14)
+            if recent.isEmpty {
+                Text("Opened artifacts appear here.").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                    .padding(.horizontal, 12).padding(.top, 4)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 3) {
+                        ForEach(recent, id: \.self) { path in
+                            Button {
+                                input = path
+                                open()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(ArtifactHistory.title(path)).font(DeskTypography.controlLabel).lineLimit(1)
+                                    Text(path).font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
+                                        .lineLimit(1).truncationMode(.middle)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 9).padding(.vertical, 8)
+                                    .background(selectedPath == path ? DeskStyle.highlight.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain).help(path)
+                                .contextMenu {
+                                    Button("Remove from recents", role: .destructive) {
+                                        recent = ArtifactHistory.remove(path, project: project, defaults: defaults)
+                                    }
+                                }
+                        }
+                    }.padding(.horizontal, 5)
+                }
+            }
+            Spacer(minLength: 0)
+        }.frame(width: 190).frame(maxHeight: .infinity, alignment: .top)
+            .background(DeskStyle.sidebar)
+    }
+    private var artifactContent: some View {
         VStack(spacing: 0) {
             HStack {
+                Button { sidebarVisible.toggle() } label: {
+                    Image(systemName: "sidebar.left")
+                }
+                .buttonStyle(DeskButtonStyle(compact: true))
+                .help(sidebarVisible ? "Hide recent artifacts" : "Show recent artifacts")
+                .accessibilityLabel(sidebarVisible ? "Hide recent artifacts" : "Show recent artifacts")
                 TextField("Link or HTML path", text: $input).textFieldStyle(DeskFieldStyle()).onSubmit { open() }
                 Button("Open") { open() }.disabled(input.isEmpty)
                 Button("Choose file…") { chooseHTML() }
@@ -164,6 +221,10 @@ struct ArtifactsPane: View {
             .task { if let existing = session?.artifactURL { input = existing.absoluteString; url = existing } else if session?.agent == "claude" { discover() } }
             .onDisappear { previewCancellation?.cancel(); request = UUID(); loading = false }
     }
+    private func remember(_ path: String) {
+        selectedPath = path
+        recent = ArtifactHistory.remember(path, project: project, defaults: defaults)
+    }
     private func chooseHTML() {
         previewCancellation?.cancel()
         let panel = NSOpenPanel()
@@ -173,6 +234,7 @@ struct ArtifactsPane: View {
         guard panel.runModal() == .OK, let selected = panel.url else { return }
         request = UUID(); loading = false; htmlFile = nil
         input = selected.absoluteString; url = selected; error = ""; webError = ""
+        remember(selected.absoluteString)
     }
     private func openHTML(_ value: String, force: Bool = false) {
         previewCancellation?.cancel()
@@ -203,6 +265,8 @@ struct ArtifactsPane: View {
             switch result {
             case .success(let file):
                 htmlSource = value; htmlFile = file; url = file?.url ?? URL(fileURLWithPath: path); reload += 1
+                let saved = project.isRemote && !value.hasPrefix("file:") ? path : URL(fileURLWithPath: path).absoluteString
+                remember(saved)
             case .failure(let failure): error = failure.localizedDescription
             }
         }
@@ -214,6 +278,7 @@ struct ArtifactsPane: View {
         guard let parsed = ArtifactLink.parse(input) else { error = "Use a hosted artifact URL on claude.ai or claude.site."; return }
         request = UUID(); loading = false
         htmlFile = nil; url = parsed; session?.artifactURL = parsed; error = ""; webError = ""
+        remember(parsed.absoluteString)
     }
     private func discover() {
         guard let session, session.agent == "claude" else { return }
@@ -229,7 +294,7 @@ struct ArtifactsPane: View {
             loading = false
             switch result {
             case .success(let found):
-                if let found { htmlFile = nil; url = found; input = found.absoluteString; session.artifactURL = found; webError = "" }
+                if let found { htmlFile = nil; url = found; input = found.absoluteString; session.artifactURL = found; webError = ""; remember(found.absoluteString) }
                 else { error = "No hosted artifact link found in the most recent 8 MB of this chat. Use /artifacts in Claude to copy its link, then paste it above." }
             case .failure(let failure): error = failure.localizedDescription
             }

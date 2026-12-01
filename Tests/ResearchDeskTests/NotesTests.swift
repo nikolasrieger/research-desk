@@ -30,6 +30,13 @@ final class NotesTests: XCTestCase {
         let files = try FileManager.default.contentsOfDirectory(atPath: attachments.appendingPathComponent(project.id.uuidString).path)
         XCTAssertTrue(files.isEmpty)
     }
+    func testSearchRangesSupportCaseAndUnicode() {
+        let text = "🦔 Tea, tea and TEA"
+        let ranges = NoteSearch.ranges(in: text, query: "tea")
+        XCTAssertEqual(ranges.count, 3)
+        XCTAssertEqual(ranges.map { (text as NSString).substring(with: $0) }, ["Tea", "tea", "TEA"])
+        XCTAssertTrue(NoteSearch.ranges(in: text, query: "").isEmpty)
+    }
     func testImageParserDoesNotTreatCodeOrRemoteURLsAsLocalImages() {
         XCTAssertNil(NoteImageLink.parse("![plot](https://example.com/image.png)"))
         XCTAssertNil(NoteImageLink.parse("`![plot](file:///tmp/image.png)`"))

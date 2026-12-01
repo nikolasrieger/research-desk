@@ -10,6 +10,13 @@ struct ResearchIdea: Identifiable, Codable {
     var folder = ""
     var completed: Bool?
     var projectID: UUID?
+
+    mutating func separateTitleAndNotes() {
+        guard let newline = title.firstIndex(where: \.isNewline) else { return }
+        let remainder = String(title[title.index(after: newline)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        title = String(title[..<newline]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !remainder.isEmpty { note = remainder + (note.isEmpty ? "" : "\n\n" + note) }
+    }
 }
 
 enum ResearchProjectSetup {
@@ -76,13 +83,17 @@ struct ResearchIdeasPane: View {
     private func addIdea() {
         let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
-        let idea = ResearchIdea(title: title, parent: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Projects").path)
-        ideas.append(idea); selection = idea.id; draft = ""; persist()
+        var idea = ResearchIdea(title: title, parent: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Projects").path)
+        idea.separateTitleAndNotes()
+        guard !idea.title.isEmpty else { return }
+        ideas.append(idea); selection = nil; draft = ""; persist()
     }
     private func titleBinding(_ id: UUID) -> Binding<String> {
         Binding(get: { ideas.first { $0.id == id }?.title ?? "" }, set: { value in
             guard let i = ideas.firstIndex(where: { $0.id == id }) else { return }
-            ideas[i].title = value; persist()
+            ideas[i].title = value
+            ideas[i].separateTitleAndNotes()
+            persist()
         })
     }
     private func prepareProject(_ idea: ResearchIdea) {
@@ -98,7 +109,7 @@ struct ResearchIdeasPane: View {
             Text("Research ideas").font(DeskTypography.pageTitle)
             HStack(spacing: 12) {
                 Image(systemName: "plus").foregroundStyle(DeskStyle.muted)
-                TextField("Add a research idea…", text: $draft).textFieldStyle(.plain).onSubmit(addIdea)
+                TextField("Idea title…", text: $draft).textFieldStyle(.plain).lineLimit(1).onSubmit(addIdea)
                 Button("Add", action: addIdea).disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding(12).background(DeskStyle.sidebar, in: RoundedRectangle(cornerRadius: 10))
             ScrollView {
@@ -113,28 +124,36 @@ struct ResearchIdeasPane: View {
                                     Image(systemName: idea.completed == true ? "checkmark.circle.fill" : "circle")
                                         .font(.system(size: 18)).foregroundStyle(idea.completed == true ? DeskStyle.running : DeskStyle.muted)
                                 }.buttonStyle(.plain).accessibilityLabel(idea.completed == true ? "Mark incomplete" : "Mark complete")
-                                TextField("Idea", text: titleBinding(idea.id)).textFieldStyle(.plain)
+                                TextField("Idea title", text: titleBinding(idea.id)).textFieldStyle(.plain).lineLimit(1)
                                     .font(DeskTypography.body).strikethrough(idea.completed == true)
                                     .foregroundStyle(idea.completed == true ? DeskStyle.muted : DeskStyle.accent)
                                 Button { selection = selection == idea.id ? nil : idea.id } label: {
-                                    Image(systemName: "note.text")
-                                }.help("Edit notes")
+                                    Label(idea.note.isEmpty ? "Add notes" : "Notes", systemImage: "note.text")
+                                }.help(selection == idea.id ? "Hide notes" : "Edit notes")
                                 if let projectID = idea.projectID, let project = model.projects.first(where: { $0.id == projectID }) {
                                     Button("Open project") { model.select(project) }
-                                } else {
-                                    Button("Create project…") { prepareProject(idea) }
                                 }
                                 Menu {
+                                    if idea.projectID == nil || !model.projects.contains(where: { $0.id == idea.projectID }) {
+                                        Button("Create project…") { prepareProject(idea) }
+                                        Divider()
+                                    }
                                     Button("Delete idea", role: .destructive) {
                                         ideas.removeAll { $0.id == idea.id }; if selection == idea.id { selection = nil }; persist()
                                     }
                                 } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                             }.padding(12)
                             if selection == idea.id {
-                                TextEditor(text: field(\.note))
-                                    .font(.system(size: 13)).scrollContentBackground(.hidden)
-                                    .frame(minHeight: 100, idealHeight: 150).padding(12)
-                                    .accessibilityLabel("Notes for " + idea.title)
+                                ZStack(alignment: .topLeading) {
+                                    NotesEditor(text: field(\.note), findRequest: nil)
+                                        .frame(minHeight: 100, idealHeight: 150)
+                                        .accessibilityLabel("Notes for " + idea.title)
+                                    if idea.note.isEmpty {
+                                        Text("Add details, questions, or next steps…")
+                                            .font(.system(size: 13, design: .monospaced)).foregroundStyle(DeskStyle.muted)
+                                            .padding(.leading, 10).padding(.top, 7).allowsHitTesting(false)
+                                    }
+                                }.padding(.horizontal, 14).padding(.bottom, 14)
                             }
                         }.background(DeskStyle.sidebar.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
                     }
@@ -143,7 +162,14 @@ struct ResearchIdeasPane: View {
             }
         }.padding(28).background(DeskStyle.background).foregroundStyle(DeskStyle.accent)
             .buttonStyle(DeskButtonStyle(compact: true))
-            .onAppear { ideas = (try? JSONDecoder().decode([ResearchIdea].self, from: saved)) ?? [] }
+            .onAppear {
+                ideas = (try? JSONDecoder().decode([ResearchIdea].self, from: saved)) ?? []
+                let needsMigration = ideas.contains { $0.title.contains(where: \.isNewline) }
+                if needsMigration {
+                    for i in ideas.indices { ideas[i].separateTitleAndNotes() }
+                    persist()
+                }
+            }
             .sheet(isPresented: $showSetup) {
                 if let index {
                     VStack(alignment: .leading, spacing: 16) {
