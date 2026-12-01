@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 private struct MarkdownBlock: Identifiable {
-    enum Kind { case heading(Int), paragraph, bullet, quote, code, rule, table([[String]]), image(String) }
+    enum Kind { case heading(Int), paragraph, bullet, quote, code, math, rule, table([[String]]), image(String) }
     let id: Int
     let kind: Kind
     let text: String
@@ -44,6 +44,12 @@ struct MarkdownPreview: View, Equatable {
         var position = 0
         while position < lines.count {
             let raw = lines[position]
+            if !inCode, let formula = MarkdownMathParser.parse(lines, at: position) {
+                flushParagraph()
+                append(.math, formula.source)
+                position += formula.consumed
+                continue
+            }
             if rendersTables, !inCode, let table = MarkdownTableParser.parse(lines, at: position) {
                 flushParagraph()
                 append(.table(table.rows), "")
@@ -122,6 +128,8 @@ struct MarkdownPreview: View, Equatable {
                             RoundedRectangle(cornerRadius: 2).fill(DeskStyle.accent.opacity(0.45)).frame(width: 3)
                             inline(block.text).font(DeskTypography.markdownBody).foregroundStyle(DeskStyle.muted)
                         }.padding(.vertical, 3)
+                    case .math:
+                        MarkdownFormulaView(source: block.text)
                     case .code:
                         MarkdownCodeBlock(text: block.text, scrollsHorizontally: rendersTables)
                     case .table(let rows):
@@ -169,6 +177,33 @@ struct MarkdownPreview: View, Equatable {
             return Text(value)
         }
         return Text(source)
+    }
+}
+
+/// Parse only complete display-math blocks, leaving unclosed delimiters as text.
+enum MarkdownMathParser {
+    static func parse(_ lines: [String], at index: Int) -> (source: String, consumed: Int)? {
+        guard lines.indices.contains(index) else { return nil }
+        let first = lines[index].trimmingCharacters(in: .whitespaces)
+        guard first.hasPrefix("$$") else { return nil }
+        let after = String(first.dropFirst(2))
+        if let end = after.range(of: "$$") {
+            guard after[end.upperBound...].trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+            return (String(after[..<end.lowerBound]), 1)
+        }
+        var parts = after.isEmpty ? [] : [after]
+        var cursor = index + 1
+        while cursor < lines.count {
+            let line = lines[cursor]
+            if let end = line.range(of: "$$") {
+                guard line[end.upperBound...].trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+                parts.append(String(line[..<end.lowerBound]))
+                return (parts.joined(separator: "\n"), cursor - index + 1)
+            }
+            parts.append(line)
+            cursor += 1
+        }
+        return nil
     }
 }
 

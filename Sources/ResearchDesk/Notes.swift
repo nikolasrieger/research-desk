@@ -132,6 +132,7 @@ struct NotesPane: View {
     @State private var preview = false
     @State private var chooseImage = false
     @State private var linkedPath: String?
+    @State private var findRequest: NoteFindRequest?
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -139,6 +140,12 @@ struct NotesPane: View {
                 Spacer()
                 Button("Edit") { preview = false }.buttonStyle(DeskButtonStyle(prominent: !preview, compact: true))
                 Button("Preview") { preview = true }.buttonStyle(DeskButtonStyle(prominent: preview, compact: true))
+                Button("Find", systemImage: "magnifyingglass") { openFind(replace: false) }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .buttonStyle(DeskButtonStyle(compact: true))
+                Button("Replace", systemImage: "text.badge.checkmark") { openFind(replace: true) }
+                    .keyboardShortcut("f", modifiers: [.command, .option])
+                    .buttonStyle(DeskButtonStyle(compact: true))
                 Button("Add image", systemImage: "photo.badge.plus") { chooseImage = true }.buttonStyle(DeskButtonStyle(compact: true))
                 ConsolePasteMenu(text: model.notes[project.id] ?? "", project: project, model: model, showAgent: showAgent, showTerminal: showTerminal)
             }
@@ -149,8 +156,8 @@ struct NotesPane: View {
                         linkedPath = path; return .handled
                     })
             } else {
-                TextEditor(text: Binding(get: { model.notes[project.id] ?? "" }, set: { model.setNote($0, for: project) }))
-                    .font(.system(size: 13, design: .monospaced)).scrollContentBackground(.hidden).accessibilityLabel("Project notes Markdown")
+                NotesEditor(text: Binding(get: { model.notes[project.id] ?? "" }, set: { model.setNote($0, for: project) }), findRequest: findRequest)
+                    .accessibilityLabel("Project notes Markdown")
             }
         }.padding(20)
             .sheet(isPresented: Binding(get: { linkedPath != nil }, set: { if !$0 { linkedPath = nil } })) {
@@ -170,6 +177,73 @@ struct NotesPane: View {
                     model.setNote(current + (current.isEmpty ? "" : "\n\n") + NoteAttachments.markdown(url: url, name: name) + "\n", for: project)
                 }
             }
+    }
+
+    private func openFind(replace: Bool) {
+        preview = false
+        findRequest = NoteFindRequest(replace: replace)
+    }
+}
+
+
+struct NoteFindRequest: Equatable {
+    let id = UUID()
+    let replace: Bool
+}
+
+/// Native find bar supplies highlighted matches, navigation, replace and undo.
+struct NotesEditor: NSViewRepresentable {
+    @Binding var text: String
+    let findRequest: NoteFindRequest?
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        guard let editor = scroll.documentView as? NSTextView else { return scroll }
+        scroll.drawsBackground = false
+        editor.drawsBackground = false
+        editor.isRichText = false
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.allowsUndo = true
+        editor.usesFindBar = true
+        editor.isIncrementalSearchingEnabled = true
+        editor.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        editor.textColor = .textColor
+        editor.textContainerInset = NSSize(width: 5, height: 7)
+        editor.string = text
+        editor.delegate = context.coordinator
+        editor.setAccessibilityLabel("Project notes Markdown")
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        guard let editor = scroll.documentView as? NSTextView else { return }
+        if editor.string != text { editor.string = text }
+        if let request = findRequest, coordinator.lastRequest != request.id {
+            coordinator.lastRequest = request.id
+            DispatchQueue.main.async { [weak editor] in
+                guard let editor, editor.window != nil else { return }
+                editor.window?.makeFirstResponder(editor)
+                let sender = NSMenuItem()
+                sender.tag = (request.replace ? NSTextFinder.Action.showReplaceInterface : .showFindInterface).rawValue
+                editor.performTextFinderAction(sender)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: NotesEditor
+        var lastRequest: UUID?
+        init(_ parent: NotesEditor) { self.parent = parent }
+        func textDidChange(_ notification: Notification) {
+            guard let editor = notification.object as? NSTextView, parent.text != editor.string else { return }
+            parent.text = editor.string
+        }
     }
 }
 
