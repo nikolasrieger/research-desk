@@ -6,8 +6,9 @@ import Combine
 struct DeskPet {
     let name: String
     let sheetName: String
+    let sippingSheetName: String?
 
-    static let teacupHedgehog = DeskPet(name: "Teacup hedgehog", sheetName: "teacup-hedgehog-sheet")
+    static let teacupHedgehog = DeskPet(name: "Teacup hedgehog", sheetName: "teacup-hedgehog-sheet", sippingSheetName: "teacup-hedgehog-sipping")
 }
 
 /// Watches every workspace, including conversations that are not currently visible.
@@ -32,7 +33,7 @@ struct DeskPetActivityView: View {
 /// Sprite sheets have four walking poses on top and four reaction poses below.
 /// The magenta key is removed once on load; frames are cached for the view lifetime.
 enum DeskPetSprites {
-    static func load(_ name: String) -> [NSImage] {
+    static func load(_ name: String, rows: Int = 2) -> [NSImage] {
         guard let url = Bundle.module.url(forResource: name, withExtension: "png"),
               let source = NSImage(contentsOf: url),
               let image = source.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
@@ -51,11 +52,15 @@ enum DeskPetSprites {
                 }
             }
             guard let keyed = context.makeImage() else { return [] }
-            return (0..<8).compactMap { index in
+            return (0..<(4 * rows)).compactMap { index in
                 let column = index % 4, row = index / 4
                 let left = column * width / 4, right = (column + 1) * width / 4
-                let top = row * height / 2, bottom = (row + 1) * height / 2
-                guard let frame = keyed.cropping(to: CGRect(x: left, y: top, width: right - left, height: bottom - top)) else { return nil }
+                let cellTop = row * height / rows, cellBottom = (row + 1) * height / rows
+                // Center tall cells in a square so idle and action sprites stay the same size.
+                let cellHeight = cellBottom - cellTop
+                let frameHeight = min(cellHeight, right - left)
+                let top = cellTop + (cellHeight - frameHeight) / 2
+                guard let frame = keyed.cropping(to: CGRect(x: left, y: top, width: right - left, height: frameHeight)) else { return nil }
                 return NSImage(cgImage: frame, size: NSSize(width: frame.width, height: frame.height))
             }
         }
@@ -67,12 +72,13 @@ struct DeskPetView: View {
     let isWorking: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var frames: [NSImage] = []
+    @State private var sippingFrames: [NSImage] = []
     @State private var reactionStarted: Date?
     @State private var interaction = 0
 
     var body: some View {
         GeometryReader { geometry in
-            TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceMotion || (!isWorking && reactionStarted == nil))) { timeline in
+            TimelineView(.animation(minimumInterval: isWorking || reactionStarted != nil ? 1.0 / 24.0 : 0.25, paused: reduceMotion)) { timeline in
                 let time = timeline.date.timeIntervalSinceReferenceDate
                 let travel = max(0, (geometry.size.width - 118) / 2 - 5)
                 let phase = time * 0.7
@@ -80,13 +86,15 @@ struct DeskPetView: View {
                 let x = walking ? CGFloat(sin(phase)) * travel : 0
                 let facingLeft = walking && cos(phase) < 0
                 let elapsed = reactionStarted.map { timeline.date.timeIntervalSince($0) }
-                let frame = frameIndex(time: time, reactionElapsed: elapsed, walking: walking)
+                let useSipping = !walking && elapsed == nil && !reduceMotion && sippingFrames.count == 4
+                let images = useSipping ? sippingFrames : frames
+                let frame = useSipping ? Self.sippingFrame(time: time) : frameIndex(time: time, reactionElapsed: elapsed, walking: walking)
                 Button {
                     reactionStarted = Date()
                     interaction += 1
                 } label: {
-                    if frames.indices.contains(frame) {
-                        Image(nsImage: frames[frame])
+                    if images.indices.contains(frame) {
+                        Image(nsImage: images[frame])
                             .resizable().interpolation(.none).scaledToFit()
                             .frame(width: 118, height: 100)
                             .scaleEffect(x: facingLeft ? -1 : 1, y: 1)
@@ -100,12 +108,26 @@ struct DeskPetView: View {
             }
         }
         .frame(height: 100)
-        .onAppear { frames = DeskPetSprites.load(pet.sheetName) }
+        .onAppear {
+            frames = DeskPetSprites.load(pet.sheetName)
+            if let name = pet.sippingSheetName { sippingFrames = DeskPetSprites.load(name, rows: 1) }
+        }
         .task(id: interaction) {
             guard interaction > 0 else { return }
             try? await Task.sleep(for: .seconds(1.25))
             guard !Task.isCancelled else { return }
             reactionStarted = nil
+        }
+    }
+
+    // A long rest between small, slow sips keeps the idle pet unobtrusive.
+    static func sippingFrame(time: TimeInterval) -> Int {
+        let phase = time.truncatingRemainder(dividingBy: 8)
+        switch phase {
+        case 5..<5.4: return 1
+        case 5.4..<6.2: return 2
+        case 6.2..<6.6: return 1
+        default: return 0
         }
     }
 

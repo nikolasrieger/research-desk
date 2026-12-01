@@ -1093,7 +1093,9 @@ enum Command {
                         }
                         }.padding(.horizontal, 12)
                     }
-                    if petVisible { DeskPetActivityView(pet: DeskPet.teacupHedgehog, model: model) }
+                    .frame(minHeight: 0, maxHeight: .infinity)
+                    .clipped()
+                    if petVisible { DeskPetActivityView(pet: DeskPet.teacupHedgehog, model: model).layoutPriority(1) }
                     if !model.storageError.isEmpty {
                         DeskErrorBanner(message: model.storageError, title: "Could not save workspace")
                             .padding(.horizontal, 10).padding(.bottom, 8)
