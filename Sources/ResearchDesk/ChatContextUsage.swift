@@ -4,6 +4,8 @@ struct ChatContextUsage: Equatable {
     var tokens: Int?
     var limit: Int?
     var compacted = false
+    private var reportedModel: String?
+    mutating func modelChanged() { limit = nil; reportedModel = nil }
     mutating func didCompact() { tokens = nil; compacted = true }
     var warningThreshold: Int { limit.map { max(1, $0 * 3 / 4) } ?? 150_000 }
     var isLarge: Bool { (tokens ?? 0) >= warningThreshold }
@@ -12,14 +14,17 @@ struct ChatContextUsage: Equatable {
         if event["type"] as? String == "system", event["subtype"] as? String == "compact_boundary" { didCompact() }
         if event["type"] as? String == "assistant", let message = event["message"] as? [String: Any],
            let usage = message["usage"] as? [String: Any], usage["input_tokens"] != nil {
+            if let model = message["model"] as? String, model != reportedModel {
+                limit = nil; reportedModel = model
+            }
             compacted = false
             tokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
                 .reduce(0) { $0 + max(0, (usage[$1] as? NSNumber)?.intValue ?? 0) }
         }
         if let models = event["modelUsage"] as? [String: [String: Any]] {
-            let active = event["model"] as? String
-            let values = active.flatMap { models[$0] }.map { [$0] } ?? Array(models.values)
-            if let reported = values.compactMap({ ($0["contextWindow"] as? NSNumber)?.intValue }).filter({ $0 > 0 }).min() { limit = reported }
+            let active = (event["model"] as? String) ?? reportedModel
+            let model = active.flatMap { models[$0] } ?? (models.count == 1 ? models.values.first : nil)
+            if let reported = (model?["contextWindow"] as? NSNumber)?.intValue, reported > 0 { limit = reported }
         }
     }
     var label: String {

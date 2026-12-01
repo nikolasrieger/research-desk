@@ -21,6 +21,21 @@ final class ChatContextUsageTests: XCTestCase {
         usage.observe(["type": "assistant", "message": ["usage": ["input_tokens": 2000]]])
         XCTAssertEqual(usage.tokens, 2000)
     }
+    func testModelSwitchUsesCurrentModelsWindowAndDoesNotGuess() {
+        var usage = ChatContextUsage()
+        usage.observe(["type": "assistant", "message": ["model": "old", "usage": ["input_tokens": 30]]])
+        usage.observe(["type": "result", "modelUsage": ["old": ["contextWindow": 200000]]])
+        XCTAssertEqual(usage.limit, 200000)
+        usage.modelChanged()
+        XCTAssertEqual(usage.tokens, 30)
+        XCTAssertNil(usage.limit)
+        usage.observe(["type": "result", "modelUsage": ["old": ["contextWindow": 200000], "new": ["contextWindow": 1000000]]])
+        XCTAssertNil(usage.limit)
+        usage.observe(["type": "assistant", "message": ["model": "new", "usage": ["input_tokens": 50]]])
+        usage.observe(["type": "result", "modelUsage": ["old": ["contextWindow": 200000], "new": ["contextWindow": 1000000]]])
+        XCTAssertEqual(usage.tokens, 50)
+        XCTAssertEqual(usage.limit, 1000000)
+    }
     @MainActor
     func testHandoffCreatesIndependentChatAndPreservesDraft() {
         let project = Project(name: "Test", path: "/tmp/test")
@@ -44,8 +59,8 @@ final class ChatContextUsageTests: XCTestCase {
         let id = UUID().uuidString
         let events: [[String: Any]] = [
             ["type": "user", "message": ["content": "Do the work"]],
-            ["type": "assistant", "message": ["id": "answer", "stop_reason": "end_turn", "content": [["type": "text", "text": "Done"]], "usage": ["input_tokens": 1000, "cache_read_input_tokens": 160000, "output_tokens": 100]]],
-            ["type": "result", "result": "Done", "modelUsage": ["sonnet": ["contextWindow": 200000]]]
+            ["type": "assistant", "message": ["id": "answer", "model": "opus", "stop_reason": "end_turn", "content": [["type": "text", "text": "Done"]], "usage": ["input_tokens": 1000, "cache_read_input_tokens": 160000, "output_tokens": 100]]],
+            ["type": "result", "result": "Done", "modelUsage": ["sonnet": ["contextWindow": 200000], "opus": ["contextWindow": 1000000]]]
         ]
         let data = try events.map { try JSONSerialization.data(withJSONObject: $0) + Data([10]) }.reduce(Data(), +)
         try data.write(to: folder.appendingPathComponent(id + ".jsonl"))
@@ -60,7 +75,7 @@ final class ChatContextUsageTests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, 0)
         let records = try JSONDecoder().decode([BriefHistory.Record].self, from: output)
         XCTAssertEqual(records.last?.contextTokens, 161100)
-        XCTAssertEqual(records.last?.contextWindow, 200000)
+        XCTAssertEqual(records.last?.contextWindow, 1000000)
         let boundary: [String: Any] = ["type": "system", "subtype": "compact_boundary", "compact_metadata": ["pre_tokens": 161100]]
         let file = folder.appendingPathComponent(id + ".jsonl")
         let handle = try FileHandle(forWritingTo: file)
@@ -77,6 +92,6 @@ final class ChatContextUsageTests: XCTestCase {
         let compacted = try JSONDecoder().decode([BriefHistory.Record].self, from: replayData)
         XCTAssertNil(compacted.last?.contextTokens)
         XCTAssertEqual(compacted.last?.contextCompacted, true)
-        XCTAssertEqual(compacted.last?.contextWindow, 200000)
+        XCTAssertEqual(compacted.last?.contextWindow, 1000000)
     }
 }

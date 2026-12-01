@@ -569,8 +569,8 @@ struct BriefAttachment: Identifiable {
         guard !running, !loadingHistory, !reloading, !changingModel else { return }
         guard Self.validModel(model) else { error = "Enter a model alias or ID without spaces or control characters."; return }
         guard model != selectedModel else { return }
-        if agent != "claude" { selectedModel = model; return }
-        guard let transport, transport.process.isRunning else { selectedModel = model; return }
+        if agent != "claude" { selectedModel = model; contextUsage.modelChanged(); return }
+        guard let transport, transport.process.isRunning else { selectedModel = model; contextUsage.modelChanged(); return }
         let id = UUID().uuidString
         pendingModelChange = (id, model)
         changingModel = true
@@ -731,6 +731,7 @@ struct BriefAttachment: Identifiable {
                     error = "Could not change model: " + (response["error"] as? String ?? "Claude rejected the selection.")
                 } else {
                     selectedModel = pending.model
+                    contextUsage.modelChanged()
                     activeModel = pending.model
                     log("Model changed to " + selectedModelName)
                 }
@@ -1070,6 +1071,7 @@ completion = False
 context_tokens = None
 context_window = None
 context_compacted = False
+context_model = None
 
 def text_content(content):
     if isinstance(content, str): return content.strip()
@@ -1105,10 +1107,18 @@ for raw in data.splitlines():
     content = message.get('content', [])
     usage = message.get('usage')
     if event.get('type') == 'assistant' and not event.get('isApiErrorMessage') and isinstance(usage, dict) and 'input_tokens' in usage:
+        model = message.get('model')
+        if isinstance(model, str) and model != context_model:
+            context_model = model; context_window = None
         context_compacted = False
         context_tokens = sum(max(0, int(usage.get(key) or 0)) for key in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'))
-    windows = [v.get('contextWindow') for v in event.get('modelUsage', {}).values() if isinstance(v, dict) and isinstance(v.get('contextWindow'), (int, float)) and v['contextWindow'] > 0]
-    if windows: context_window = min(windows)
+    models = event.get('modelUsage') or {}
+    if isinstance(models, dict):
+        active = event.get('model') or context_model
+        details = models.get(active) if active else None
+        if not isinstance(details, dict) and len(models) == 1: details = next(iter(models.values()))
+        window = details.get('contextWindow') if isinstance(details, dict) else None
+        if isinstance(window, (int, float)) and window > 0: context_window = int(window)
     if event.get('type') == 'user':
         if isinstance(content, list) and any(b.get('type') == 'tool_result' for b in content if isinstance(b, dict)): continue
         text = text_content(content)
