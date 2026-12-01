@@ -8,7 +8,11 @@ struct DeskPet {
     let sheetName: String
     let sippingSheetName: String?
 
+#if CHRISTMAS_PET
+    static let teacupHedgehog = DeskPet(name: "Teacup hedgehog", sheetName: "teacup-hedgehog-christmas-sheet", sippingSheetName: "teacup-hedgehog-christmas-sipping")
+#else
     static let teacupHedgehog = DeskPet(name: "Teacup hedgehog", sheetName: "teacup-hedgehog-sheet", sippingSheetName: "teacup-hedgehog-sipping")
+#endif
 }
 
 /// Watches every workspace, including conversations that are not currently visible.

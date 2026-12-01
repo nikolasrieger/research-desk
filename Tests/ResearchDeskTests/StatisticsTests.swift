@@ -37,6 +37,37 @@ final class StatisticsTests: XCTestCase {
         let all = restored.days(year: 2026, project: nil, now: date(2026, 11, 30), calendar: calendar)
         XCTAssertEqual(all.reduce(0) { $0 + $1.selectedSeconds }, 5 * 3600)
     }
+    @MainActor
+    func testMergedProjectStaysHiddenAndRefreshKeepsItsHistory() throws {
+        let root = try root(); defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("stats.json")
+        let a = Project(name: "Old", path: "/old"), b = Project(name: "New", path: "/new")
+        let old = StatisticsProject(a), new = StatisticsProject(b)
+        var state = StatisticsState()
+        state.projects = [old.id: old, new.id: new]
+        state.mergedProjects = [old.id: new.id]
+        state.mergedTokenDays = [old.id: ["2026-01-01": 20], new.id: ["2026-01-01": 30]]
+        state.tokenDays = [new.id: ["2026-01-01": 50]]
+        try JSONEncoder().encode(state).write(to: url)
+        let store = StatisticsStore(url: url)
+        store.register([a, b])
+        store.ingestTokens(["/old": ["2026-01-01": 25], "/new": ["2026-01-01": 35]], host: "")
+        XCTAssertEqual(store.projects.map(\.id), [new.id])
+        XCTAssertEqual(store.tokens(year: 2026, project: new.id), 60)
+        store.ingestTokens(["/new": ["2026-01-01": 40]], host: "")
+        XCTAssertEqual(store.tokens(year: 2026, project: new.id), 65, "An unavailable old transcript must not erase saved usage")
+        var job = DeskJob(id: "old-job", name: "Run", project: "/old", kind: "process", submitted: date(2026, 1, 1).timeIntervalSince1970, status: "succeeded")
+        job.started = job.submitted; job.ended = job.submitted + 10; job.runtime = 10
+        store.ingest([job], host: "")
+        XCTAssertEqual(store.days(year: 2026, project: new.id, calendar: calendar).reduce(0) { $0 + $1.jobs }, 1)
+        XCTAssertEqual(store.days(year: 2026, project: new.id, calendar: calendar).reduce(0) { $0 + $1.computeSeconds }, 10)
+        store.select(a, now: date(2026, 1, 1))
+        store.finish(now: date(2026, 1, 1, 1))
+        let restored = StatisticsStore(url: url)
+        XCTAssertEqual(restored.projects.map(\.id), [new.id])
+        XCTAssertEqual(restored.days(year: 2026, project: new.id, calendar: calendar).reduce(0) { $0 + $1.selectedSeconds }, 3600)
+        XCTAssertEqual(restored.tokens(year: 2026, project: new.id), 65)
+    }
     func testDailySplitUsesCalendarDaysAcrossDST() {
         let start = date(2026, 11, 1), end = date(2026, 11, 2)
         var result: [String: Double] = [:]

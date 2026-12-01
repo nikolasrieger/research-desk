@@ -27,6 +27,8 @@ struct StatisticsState: Codable, Sendable {
     var selectedSeconds: [String: [String: Double]] = [:]
     var jobs: [String: StatisticsJob] = [:]
     var tokenDays: [String: [String: Int64]]? = nil
+    var mergedProjects: [String: String]? = nil
+    var mergedTokenDays: [String: [String: Int64]]? = nil
 }
 
 struct StatisticsDay: Identifiable, Sendable {
@@ -63,8 +65,14 @@ struct StatisticsDay: Identifiable, Sendable {
         }
         timer?.tolerance = 10
     }
+    private func resolvedProject(_ id: String) -> String {
+        state.mergedProjects?[id] ?? id
+    }
     func select(_ project: Project?, now: Date = Date()) {
-        let next = project.map(StatisticsProject.init)
+        let next = project.map { project in
+            let item = StatisticsProject(project)
+            return state.projects[resolvedProject(item.id)] ?? item
+        }
         if next?.id == active?.id { return }
         checkpoint(now: now)
         active = next; started = next == nil ? nil : now
@@ -105,7 +113,8 @@ struct StatisticsDay: Identifiable, Sendable {
     }
     func ingest(_ jobs: [DeskJob], host: String, now: Date = Date()) {
         for job in jobs {
-            let key = StatisticsProject.key(host: host, path: job.project)
+            let original = StatisticsProject.key(host: host, path: job.project)
+            let key = resolvedProject(original)
             if state.projects[key] == nil {
                 state.projects[key] = StatisticsProject(Project(name: URL(fileURLWithPath: job.project).lastPathComponent, path: job.project, host: host))
             }
@@ -121,17 +130,35 @@ struct StatisticsDay: Identifiable, Sendable {
     }
     func ingestTokens(_ totals: [String: [String: Int64]], host: String) {
         var values = state.tokenDays ?? [:]
+        var sources = state.mergedTokenDays ?? [:]
+        let aliases = state.mergedProjects ?? [:]
         let projects = state.projects.values.filter { $0.host == host }.sorted { $0.path.count > $1.path.count }
-        for project in projects { values[project.id] = [:] }
+        let mergedTargets = Set(aliases.values)
+        var observed: [String: [String: Int64]] = [:]
         for (path, days) in totals {
             let normalized = (path as NSString).standardizingPath
             guard let owner = projects.first(where: {
                 let root = ($0.path as NSString).standardizingPath
                 return normalized == root || normalized.hasPrefix(root == "/" ? root : root + "/")
             }) else { continue }
-            for (day, count) in days { values[owner.id, default: [:]][day, default: 0] += count }
+            for (day, count) in days { observed[owner.id, default: [:]][day, default: 0] += count }
         }
+        for project in projects where aliases[project.id] != nil || mergedTargets.contains(project.id) {
+            if let totals = observed[project.id] { sources[project.id] = totals }
+        }
+        for project in projects where aliases[project.id] == nil && !mergedTargets.contains(project.id) {
+            values[project.id] = observed[project.id] ?? [:]
+        }
+        for target in mergedTargets where state.projects[target]?.host == host {
+            var combined: [String: Int64] = [:]
+            for (source, days) in sources where resolvedProject(source) == target {
+                for (day, count) in days { combined[day, default: 0] += count }
+            }
+            values[target] = combined
+        }
+        for source in aliases.keys { values.removeValue(forKey: source) }
         state.tokenDays = values
+        state.mergedTokenDays = sources.isEmpty ? nil : sources
         dirty = true
     }
     func tokens(year: Int, project: String?) -> Int64 {
@@ -139,7 +166,7 @@ struct StatisticsDay: Identifiable, Sendable {
             sum + days.filter { $0.key.hasPrefix(String(year) + "-") }.values.reduce(0, +)
         }
     }
-    var projects: [StatisticsProject] { state.projects.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending } }
+    var projects: [StatisticsProject] { state.projects.values.filter { state.mergedProjects?[$0.id] == nil }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending } }
     nonisolated static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
