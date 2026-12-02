@@ -29,6 +29,30 @@ struct DeskVibrancy: NSViewRepresentable {
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
+/// Keep the standard window controls without displaying a document title.
+private struct DeskWindowChrome: NSViewRepresentable {
+    final class ChromeView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            scheduleConfiguration()
+        }
+        func scheduleConfiguration() {
+            DispatchQueue.main.async { [weak self] in self?.configureWindow() }
+        }
+        private func configureWindow() {
+            guard let window else { return }
+            window.toolbar?.isVisible = false
+            window.toolbar = nil
+            window.titleVisibility = .hidden
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(button)?.isHidden = false
+            }
+        }
+    }
+    func makeNSView(context: Context) -> ChromeView { ChromeView() }
+    func updateNSView(_ view: ChromeView, context: Context) { view.scheduleConfiguration() }
+}
+
 /// Quiet charcoal chrome shared by workspace headers and the sidebar.
 struct DeskMetalSurface: View {
     var body: some View {
@@ -282,6 +306,7 @@ struct DeskMark: View {
 
 enum AgentLocator {
     static func executable(_ name: String) -> String? {
+        let name = name == "gemini" ? "agy" : name
         let home = FileManager.default.homeDirectoryForCurrentUser
         let search = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
             + [home.appendingPathComponent(".local/bin").path, home.appendingPathComponent(".claude/local").path,
@@ -354,7 +379,7 @@ enum AgentLocator {
         environment.append("PATH=" + paths)
         environment.append("SHELL=/bin/zsh")
         var agentArguments = resumeLatest && agent == "codex" ? ["resume", "--last"] : resumeID.map { agent == "codex" ? ["resume", $0] : ["--resume", $0] } ?? (agent == "claude" ? ["--session-id", claudeSessionID] : [])
-        if resumeLatest && agent == "gemini" { agentArguments = ["--resume", "latest"] }
+        if resumeLatest && agent == "gemini" { agentArguments = ["--continue"] }
         if let initialPrompt { agentArguments.append(initialPrompt) }
         let workingDirectory = resumeWorkspace.flatMap { $0.hasPrefix("/") ? $0 : nil } ?? project.path
         if agent == "terminal" {
@@ -365,7 +390,7 @@ enum AgentLocator {
                 terminal.startProcess(executable: "/bin/zsh", args: ["-l"], environment: environment, currentDirectory: project.path)
             }
         } else if project.isRemote {
-            let agentCommand = ([agent] + agentArguments).map(Command.shellQuote).joined(separator: " ")
+            let agentCommand = ([agent == "gemini" ? "agy" : agent] + agentArguments).map(Command.shellQuote).joined(separator: " ")
             let remoteCommand = "cd " + Command.shellQuote(workingDirectory) + " && exec \"${SHELL:-/bin/bash}\" -lic " + Command.shellQuote(agentCommand)
             terminal.startProcess(executable: "/usr/bin/ssh", args: ["-t", "--", project.host, remoteCommand], environment: environment)
         } else if let executable {
@@ -1012,11 +1037,9 @@ enum Command {
     @AppStorage("petVisible", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var petVisible = true
     @AppStorage("sidebarHidden", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var sidebarHidden = false
     var body: some Scene {
-        WindowGroup("Research Desk") {
-            NavigationSplitView(columnVisibility: Binding(
-                get: { sidebarHidden ? .detailOnly : .all },
-                set: { sidebarHidden = $0 == .detailOnly }
-            )) {
+        WindowGroup(" ") {
+            HSplitView {
+                if !sidebarHidden {
                 VStack(spacing: 0) {
                     HStack {
                         HStack(spacing: 10) {
@@ -1104,7 +1127,7 @@ enum Command {
                         Menu {
                             Button("PaperDaily", systemImage: "book.closed") { model.selectPaperWorkspace() }
                             Divider()
-                            Button("Usage & settings…", systemImage: "chart.bar") { showUsage = true }
+                            Button("Usage", systemImage: "chart.bar") { showUsage = true }
                             Toggle("Show desk pet", isOn: $petVisible)
                             Divider()
                             Button("Open local folder…", systemImage: "folder.badge.plus") { model.addLocal() }
@@ -1133,9 +1156,9 @@ enum Command {
                         .frame(width: 8).allowsHitTesting(false)
                     Rectangle().fill(Color.white.opacity(0.035)).frame(width: 1).allowsHitTesting(false)
                 }
-                .navigationSplitViewColumnWidth(min: 220, ideal: 238)
-                .navigationTitle("")
-            } detail: {
+                .frame(width: 208).frame(maxHeight: .infinity)
+                }
+                Group {
                 if model.statisticsSelected {
                     StatisticsPane(projects: model.projects, store: statistics)
                 } else if model.ideasSelected {
@@ -1159,9 +1182,10 @@ enum Command {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(DeskStyle.background)
                 }
+                }
+                .frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
             }
-            .toolbar(removing: .sidebarToggle)
-            .toolbar(.hidden, for: .windowToolbar)
+            .background(DeskWindowChrome().frame(width: 0, height: 0))
             .environment(\.deskToggleSidebar, { sidebarHidden.toggle() })
             .environment(\.deskSidebarHidden, sidebarHidden)
             .buttonStyle(DeskButtonStyle())
@@ -1245,8 +1269,6 @@ enum Command {
                 }
             }
         }
-        .windowStyle(.hiddenTitleBar)
-        .windowToolbarStyle(.unifiedCompact)
         .commands {
             CommandGroup(after: .toolbar) {
                 Button(sidebarHidden ? "Show workspace sidebar" : "Hide workspace sidebar") { sidebarHidden.toggle() }

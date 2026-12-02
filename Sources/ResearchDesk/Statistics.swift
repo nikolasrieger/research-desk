@@ -249,9 +249,7 @@ struct StatisticsPane: View {
         GeometryReader { viewport in
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                HStack(spacing: 14) {
-                    Text("Statistics").font(DeskTypography.pageTitle)
-                    Spacer()
+                DeskPageHeader(title: "Statistics") {
                     Menu {
                         Button { project = nil } label: {
                             if project == nil { Label("All projects", systemImage: "checkmark") }

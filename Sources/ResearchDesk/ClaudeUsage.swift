@@ -1,5 +1,4 @@
 import SwiftUI
-import Security
 
 struct ClaudeUsageWindow: Codable, Sendable {
     let utilization: Double
@@ -47,112 +46,152 @@ struct ClaudeUsageReading: Codable, Sendable {
     }
 }
 
-enum ClaudeUsageAPI {
-    /// Credentials stay in memory and are sent only to Anthropic's usage endpoint.
-    private static func token() throws -> String {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: "Claude Code-credentials",
-                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        var candidates: [Data] = []
-        if status == errSecSuccess, let data = item as? Data { candidates.append(data) }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let config = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent(".claude")
-        if let data = try? Data(contentsOf: config.appendingPathComponent(".credentials.json")) { candidates.append(data) }
-        for data in candidates {
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let oauth = object["claudeAiOauth"] as? [String: Any],
-                  let token = oauth["accessToken"] as? String, !token.isEmpty else { continue }
-            if let expires = oauth["expiresAt"] as? Double, expires / 1000 < Date().timeIntervalSince1970 { continue }
-            return token
-        }
-        throw ResearchError.message("Sign in or refresh your login in Claude Code on this Mac, then try again. A Claude subscription login is required.")
-    }
-    static func fetch() async throws -> ClaudeUsageReading {
-        let token = try await Task.detached { try Self.token() }.value
-        var request = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
-        request.timeoutInterval = 20
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
-        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw ResearchError.message("Could not read Claude usage.") }
-        switch http.statusCode {
-        case 200: return try ClaudeUsageReading.parse(data)
-        case 401, 403: throw ResearchError.message("Claude could not authorize usage access. Open Claude Code on this Mac and sign in again.")
-        case 429: throw ResearchError.message("Claude is limiting usage checks. Wait a few minutes before refreshing again. This does not mean your chat allowance is depleted.")
-        default: throw ResearchError.message("Could not refresh Claude usage (HTTP \(http.statusCode)).")
-        }
-    }
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-    }
+struct AgentUsageBar: Identifiable, Sendable {
+    let id: String
+    let used: Double
+    let reset: Date?
 }
 
-@MainActor final class ClaudeUsageModel: ObservableObject {
-    static let shared = ClaudeUsageModel()
-    @Published var reading: ClaudeUsageReading?
-    @Published var loading = false
-    @Published var error = ""
-    private var nextRefresh = Date.distantPast
-    func refresh(force: Bool = false) {
-        if let cached = ClaudeUsageReading.localCache(), cached.date > (reading?.date ?? .distantPast) { reading = cached }
-        guard !loading, Date() >= nextRefresh else { return }
-        if !force, let reading, Date().timeIntervalSince(reading.date) < 300 { return }
-        loading = true; error = ""
-        nextRefresh = Date().addingTimeInterval(60)
-        Task {
-            do { reading = try await ClaudeUsageAPI.fetch() }
-            catch { self.error = error.localizedDescription; nextRefresh = Date().addingTimeInterval(300) }
-            loading = false
+struct AgentUsageResult: Sendable {
+    let bars: [AgentUsageBar]
+    let date: Date
+    let note: String
+}
+
+enum AgentUsageReader {
+    static func read(_ provider: String) throws -> AgentUsageResult {
+        if provider == "claude" {
+            guard let cached = ClaudeUsageReading.localCache() else {
+                throw ResearchError.message("No cached Claude usage is available. Open Claude Code and run /usage first.")
+            }
+            let bars = [("Current session", cached.session), ("Weekly · all models", cached.weekly)].compactMap { label, window in
+                window.map { AgentUsageBar(id: label, used: $0.used, reset: $0.resetsAt) }
+            }
+            return AgentUsageResult(bars: bars, date: cached.date, note: "Cached by Claude Code. Run /usage in Claude to update it.")
+        }
+        guard let executable = AgentLocator.executable(provider) else {
+            throw ResearchError.message((provider == "gemini" ? "agy" : provider) + " was not found on this Mac.")
+        }
+        let output: (String, String, Int32)
+        if provider == "gemini" {
+            output = Command.run(executable, ["usage", "--json"], timeout: 30, maxOutput: 500_000)
+        } else {
+            output = Command.run("/usr/bin/env", ["python3", "-c", codexScript, executable], timeout: 30, maxOutput: 500_000)
+        }
+        guard output.2 == 0 else { throw ResearchError.message("Could not read usage from " + (provider == "gemini" ? "Antigravity" : "Codex") + ". " + String(output.1.suffix(400))) }
+        guard let data = output.0.data(using: .utf8) else { throw ResearchError.message("Invalid usage response.") }
+        let bars = try provider == "gemini" ? parseAntigravity(data) : parseCodex(data)
+        guard !bars.isEmpty else { throw ResearchError.message("The CLI did not report any usage limits for this account.") }
+        return AgentUsageResult(bars: bars, date: Date(), note: "Reported by the local CLI account.")
+    }
+    static func parseAntigravity(_ data: Data) throws -> [AgentUsageBar] {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let command = object["command"] as? [String: Any], let info = command["data"] as? [String: Any],
+              let groups = info["groups"] as? [[String: Any]] else { throw ResearchError.message("Antigravity returned an unrecognized usage response.") }
+        let formatter = ISO8601DateFormatter()
+        return groups.flatMap { group -> [AgentUsageBar] in
+            let name = group["name"] as? String ?? "Gemini"
+            return (group["buckets"] as? [[String: Any]] ?? []).compactMap { bucket in
+                guard let fraction = (bucket["remaining_fraction"] as? NSNumber)?.doubleValue, fraction.isFinite else { return nil }
+                let label = name + " · " + (bucket["name"] as? String ?? "Usage")
+                let reset = (bucket["reset_time"] as? String).flatMap { formatter.date(from: $0) }
+                return AgentUsageBar(id: label, used: min(100, max(0, (1 - fraction) * 100)), reset: reset)
+            }
         }
     }
+    static func parseCodex(_ data: Data) throws -> [AgentUsageBar] {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let limits = object["rateLimits"] as? [String: Any] else { throw ResearchError.message("Codex returned an unrecognized usage response.") }
+        return [("primary", "Session"), ("secondary", "Weekly")].compactMap { key, label in
+            guard let window = limits[key] as? [String: Any], let used = (window["usedPercent"] as? NSNumber)?.doubleValue, used.isFinite else { return nil }
+            let reset = (window["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+            return AgentUsageBar(id: label, used: min(100, max(0, used)), reset: reset)
+        }
+    }
+    private static let codexScript = #"""
+import json, subprocess, sys
+p = subprocess.Popen([sys.argv[1], 'app-server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+def send(x):
+    p.stdin.write(json.dumps(x)+'\n'); p.stdin.flush()
+def receive(wanted):
+    for line in p.stdout:
+        try: obj = json.loads(line)
+        except ValueError: continue
+        if obj.get('id') == wanted:
+            if 'error' in obj: raise RuntimeError(obj['error'].get('message', 'Request failed'))
+            return obj.get('result', {})
+    raise RuntimeError('Codex disconnected')
+try:
+    send({'id': 1, 'method': 'initialize', 'params': {'clientInfo': {'name': 'research_desk', 'title': 'Research Desk', 'version': '1.0'}}})
+    receive(1)
+    send({'method': 'initialized'})
+    send({'id': 2, 'method': 'account/rateLimits/read', 'params': {}})
+    print(json.dumps(receive(2)))
+finally:
+    p.terminate()
+"""#
 }
 
 struct ClaudeUsagePane: View {
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var model = ClaudeUsageModel.shared
+    @State private var provider = "claude"
+    @State private var result: AgentUsageResult?
+    @State private var error = ""
+    @State private var loading = false
+    @State private var requestID = UUID()
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 20) {
             HStack {
-                Text("Claude usage").font(.title2)
+                Text("Agent usage").font(.title2)
                 Spacer()
-                if model.loading { ProgressView().controlSize(.small) }
-                Button("Refresh") { model.refresh(force: true) }.disabled(model.loading)
-                Button("Done") { dismiss() }
-            }.buttonStyle(DeskButtonStyle())
-            usageBar("Current session", window: model.reading?.session)
-            usageBar("Weekly · all models", window: model.reading?.weekly)
-            if let reading = model.reading {
-                Text("Updated \(reading.date.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.caption).foregroundStyle(DeskStyle.muted)
+                if loading { ProgressView().controlSize(.small) }
+                Button { refresh() } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Refresh usage").accessibilityLabel("Refresh usage").disabled(loading)
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .help("Close").accessibilityLabel("Close")
             }
-            if !model.error.isEmpty { DeskErrorBanner(message: model.error, title: "Could not refresh usage", onDismiss: { model.error = "" }) }
-            Text("Uses the Claude Code account on this Mac. Remote sessions may use a different account.")
-                .font(.caption).foregroundStyle(DeskStyle.muted)
-        }.padding(24).frame(width: 490).background(DeskStyle.background)
-            .task { model.refresh() }
+            Picker("Provider", selection: $provider) {
+                Text("Claude").tag("claude")
+                Text("Codex").tag("codex")
+                Text("Antigravity").tag("gemini")
+            }.pickerStyle(.segmented).labelsHidden()
+            if let result {
+                ForEach(result.bars) { bar in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(bar.id).font(.system(size: 13, weight: .medium))
+                            Spacer()
+                            Text("\(Int((100 - bar.used).rounded()))% remaining").foregroundStyle(DeskStyle.muted)
+                        }
+                        ProgressView(value: bar.used, total: 100).tint(bar.used >= 90 ? .orange : DeskStyle.accent)
+                            .accessibilityLabel(bar.id).accessibilityValue("\(Int(bar.used.rounded())) percent used")
+                        HStack {
+                            Text("\(Int(bar.used.rounded()))% used")
+                            Spacer()
+                            if let reset = bar.reset { Text("Resets \(reset.formatted(date: .abbreviated, time: .shortened))") }
+                        }.font(.caption).foregroundStyle(DeskStyle.muted)
+                    }
+                }
+            } else if !loading && error.isEmpty { Text("No usage available.").foregroundStyle(DeskStyle.muted) }
+            if !error.isEmpty { DeskErrorBanner(message: error, title: "Could not read usage") }
+            Spacer(minLength: 0)
+        }.padding(24).frame(width: 520).frame(minHeight: 340).background(DeskStyle.background)
+            .onAppear { refresh() }
+            .onChange(of: provider) { _, _ in refresh() }
     }
-    private func usageBar(_ title: String, window: ClaudeUsageWindow?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title).font(.system(size: 13, weight: .medium))
-                Spacer()
-                Text(window.map { "\(Int($0.remaining.rounded()))% remaining" } ?? "Unavailable")
-                    .font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
+    private func refresh() {
+        let id = UUID(); requestID = id
+        let selected = provider
+        result = nil; error = ""; loading = true
+        Task {
+            let response = await Task.detached { Result { try AgentUsageReader.read(selected) } }.value
+            guard requestID == id else { return }
+            switch response {
+            case .success(let value): result = value
+            case .failure(let failure): error = failure.localizedDescription
             }
-            ProgressView(value: window?.used ?? 0, total: 100)
-                .tint((window?.used ?? 0) >= 90 ? .orange : DeskStyle.accent)
-                .opacity(window == nil ? 0.3 : 1)
-                .accessibilityLabel(title)
-                .accessibilityValue(window.map { "\(Int($0.used.rounded())) percent used" } ?? "Unavailable")
-            HStack {
-                Text(window.map { "\(Int($0.used.rounded()))% used" } ?? "No usage reading yet")
-                Spacer()
-                if let reset = window?.resetsAt { Text("Resets \(reset.formatted(date: .abbreviated, time: .shortened))") }
-            }.font(.caption).foregroundStyle(DeskStyle.muted)
+            loading = false
         }
     }
 }

@@ -21,9 +21,9 @@ final class BriefTransport: @unchecked Sendable {
             args = ["app-server", "-c", "approvals_reviewer=\"auto_review\"",
                     "-c", "approval_policy=\"on-request\""]
         }
-        if agent == "gemini" { args = ["--acp"] }
+        if agent == "gemini" { args = ["acp"] }
         if project.isRemote {
-            let command = ([agent] + args).map(Command.shellQuote).joined(separator: " ")
+            let command = ([agent == "gemini" ? "agy" : agent] + args).map(Command.shellQuote).joined(separator: " ")
             let remote = "cd " + Command.shellQuote(project.path) + " && exec \"${SHELL:-/bin/bash}\" -lic " + Command.shellQuote(command)
             process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
             process.arguments = ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "--", project.host, remote]

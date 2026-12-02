@@ -11,7 +11,7 @@ final class GeminiAgentTests: XCTestCase {
         let source = #"""
 #!/usr/bin/env python3
 import sys,json,os
-assert sys.argv[1:]==['--acp']
+assert sys.argv[1:]==['acp']
 turn=0
 resumed=False
 pending=None

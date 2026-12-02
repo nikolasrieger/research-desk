@@ -19,3 +19,22 @@ enum DeskTypography {
         return .system(size: size, weight: .medium, design: .monospaced)
     }
 }
+
+struct DeskPageHeader<Actions: View>: View {
+    @Environment(\.deskSidebarHidden) private var sidebarHidden
+    let title: String
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if sidebarHidden { DeskSidebarToggle() }
+            Text(title)
+                .font(DeskTypography.pageTitle)
+                .foregroundStyle(DeskStyle.accent)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            actions()
+        }
+        .frame(height: 46)
+    }
+}

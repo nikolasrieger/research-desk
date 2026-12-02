@@ -105,8 +105,8 @@ struct ResearchIdeasPane: View {
         showSetup = true
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Research ideas").font(DeskTypography.pageTitle)
+        VStack(alignment: .leading, spacing: 22) {
+            DeskPageHeader(title: "Research ideas") { EmptyView() }
             HStack(spacing: 12) {
                 Image(systemName: "plus").foregroundStyle(DeskStyle.muted)
                 TextField("Idea title…", text: $draft).textFieldStyle(.plain).lineLimit(1).onSubmit(addIdea)
@@ -160,7 +160,7 @@ struct ResearchIdeasPane: View {
                 }
 
             }
-        }.padding(28).background(DeskStyle.background).foregroundStyle(DeskStyle.accent)
+        }.padding(24).background(DeskStyle.background).foregroundStyle(DeskStyle.accent)
             .buttonStyle(DeskButtonStyle(compact: true))
             .onAppear {
                 ideas = (try? JSONDecoder().decode([ResearchIdea].self, from: saved)) ?? []

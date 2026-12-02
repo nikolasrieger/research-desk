@@ -100,7 +100,7 @@ Default and a custom model ID can be selected before the first message. The CLI'
 sandbox and approval configuration is preserved, with supported approval prompts
 shown in Progress. Reload reconnects to the saved thread on the next instruction.
 
-The usage settings and Overnight Sessions worker remain Claude-specific.
+**Settings → Usage** shows local account usage as progress bars. Codex is queried through its local app server and Antigravity through `agy usage`. Claude shows the most recent usage cached by Claude Code; run `/usage` in Claude Code to update that cache. Refresh reads the selected provider again. These accounts can differ from accounts on SSH hosts. The usage pane does not read credentials directly. The separate Overnight Sessions worker remains Claude-specific and has its own quota checks.
 
 The context meter in the message console has a **Compact** button for Claude and Codex. It summarizes older context in the same conversation using the agent's native compaction command. Your draft, attachments, and displayed replies remain available. Compaction is disabled during requests, history loading, model changes, and interrupted turns. After a confirmed compaction, the old token count is cleared; **Compacted · awaiting usage** appears until the agent reports updated active-context usage. This is separate from cumulative billing usage. Stop can close a compaction request's connection; an unavailable compaction command is reported as an error.
 
@@ -150,9 +150,9 @@ Codex chats always request automatic approval review (`approvals_reviewer = "aut
 
 ### Gemini CLI
 
-Choose **Gemini CLI** beside **New conversation** in the message console, or use the **Gemini** terminal launcher. Local and SSH workspaces use the CLI installed on their respective machine. Install Node.js 20+ and Google's CLI (`npm install -g @google/gemini-cli`), then run `gemini` interactively once in the workspace to complete Google login or configure your API key. Research Desk uses those existing credentials; it does not collect an API key or sign you in.
+Choose **Gemini CLI** beside **New conversation** in the message console, or use the **Gemini** terminal launcher. Local and SSH workspaces use Antigravity's `agy` executable on their respective machine. Sign in to Antigravity on that machine before starting a chat. Research Desk uses its existing credentials; it does not collect an API key or sign you in.
 
-Gemini chats use ACP (`gemini --acp`) and keep the same process/session between messages. The model menu loads the choices returned by Gemini when the chat connects; Default uses the CLI's configured model. Tool requests appear in Progress with **Allow once** and **Decline**. Stop closes the connection, and the next instruction resumes the same Gemini session. Gemini's approval defaults remain in effect.
+Gemini chats use Antigravity ACP (`agy acp`) and keep the same process/session between messages. The model menu loads the choices returned when the chat connects; Default uses the CLI's configured model. Tool requests appear in Progress with **Allow once** and **Decline**. Stop closes the connection, and the next instruction resumes the same session. Existing sessions created with Google's Gemini CLI may not be resumable by Antigravity.
 
 Research Desk saves its Gemini chat transcripts on this Mac in `~/Library/Application Support/ResearchDesk/GeminiConversations`, separating hosts and working directories. These chats appear in saved conversations and terminal session menus after refresh. Gemini's underlying session files remain on the workspace machine, so that machine must retain its Gemini session for resuming. Sessions created outside Research Desk are not imported into this list. Gemini context compaction is not exposed in the chat console; use a fresh chat or the interactive terminal when needed.
 
