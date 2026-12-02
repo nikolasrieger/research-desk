@@ -1297,6 +1297,7 @@ struct ProjectDetail: View {
                 tabButton("Terminal", "greaterthan.square", 2)
                 tabButton("Notes", "note.text", 3)
                 tabButton("Papers", "book", 4)
+                tabButton("Browser", "globe", 7)
                 tabButton("Artifacts", "globe", 5)
                 tabButton("Overnight sessions", "moon.stars", 6)
                 Spacer()
@@ -1313,6 +1314,7 @@ struct ProjectDetail: View {
                 case 4: PapersPane(project: project, model: model, library: model.papers, showAgent: { model.projectTabs[project.id] = 1 }, showTerminal: { model.projectTabs[project.id] = 2 })
                 case 5: ArtifactsPane(session: model.sessions[project.id], project: project).id(model.sessions[project.id].map(ObjectIdentifier.init))
                 case 6: OvernightSessionsPane(project: project)
+                case 7: WorkspaceBrowser(project: project)
                 default: notesPane
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

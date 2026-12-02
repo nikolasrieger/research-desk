@@ -3,6 +3,65 @@ import AppKit
 import AVKit
 
 enum FileBrowserIO {
+    static let folderArchiveScript = #"""
+import os, sys, zipfile
+root = os.path.abspath(sys.argv[1])
+folder = os.path.abspath(sys.argv[2])
+if os.path.commonpath([root, folder]) != root or not os.path.isdir(folder):
+    sys.exit("Folder is unavailable or outside the workspace.")
+name = os.path.basename(folder.rstrip(os.sep)) or "workspace"
+with zipfile.ZipFile(sys.stdout.buffer, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
+    for current, directories, files in os.walk(folder, followlinks=False, onerror=lambda error: (_ for _ in ()).throw(error)):
+        directories[:] = [d for d in directories if not os.path.islink(os.path.join(current, d))]
+        relative = os.path.relpath(current, folder)
+        target = name if relative == "." else os.path.join(name, relative)
+        archive.writestr(target.replace(os.sep, "/") + "/", b"")
+        for file in files:
+            path = os.path.join(current, file)
+            if os.path.islink(path) or not os.path.isfile(path): continue
+            archive.write(path, os.path.join(target, file).replace(os.sep, "/"))
+"""#
+
+    static func downloadFolder(_ project: Project, path: String, directory: URL) throws -> URL {
+        guard containsPath(path, in: project.path) else { throw CocoaError(.fileReadNoPermission) }
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let temporary = directory.appendingPathComponent(".research-desk-" + UUID().uuidString)
+        let errorURL = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: temporary); try? manager.removeItem(at: errorURL) }
+        guard manager.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+              manager.createFile(atPath: errorURL.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
+        let output = try FileHandle(forWritingTo: temporary)
+        let errors = try FileHandle(forWritingTo: errorURL)
+        defer { try? output.close(); try? errors.close() }
+        let process = Process()
+        let args = ["python3", "-c", folderArchiveScript, project.path, path]
+        if project.isRemote {
+            guard !project.host.hasPrefix("-"), project.host.range(of: #"^[a-zA-Z0-9._@-]+$"#, options: .regularExpression) != nil else { throw CocoaError(.fileReadNoPermission) }
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+            process.arguments = Command.sshArguments(host: project.host, command: args.map(Command.shellQuote).joined(separator: " "))
+        } else {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = args
+        }
+        process.standardOutput = output
+        process.standardError = errors
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            let message = (try? String(contentsOf: errorURL, encoding: .utf8)) ?? "Could not download folder."
+            throw ResearchError.message(String(message.suffix(4000)))
+        }
+        try output.close()
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        var index = 0
+        while true {
+            let suffix = index == 0 ? "" : " (\(index))"
+            let destination = directory.appendingPathComponent(name + suffix + ".zip")
+            do { try manager.moveItem(at: temporary, to: destination); return destination }
+            catch CocoaError.fileWriteFileExists { index += 1 }
+        }
+    }
     static func containsPath(_ path: String, in root: String) -> Bool {
         func normalized(_ value: String) -> String {
             var parts: [Substring] = []
@@ -221,7 +280,7 @@ struct FilePreview: Sendable {
     private var requestID = UUID()
     private var previewCancellation: PreviewCancellation?
 
-    func download(path: String) {
+    func download(path: String, folder: Bool = false) {
         guard !downloading else { return }
         downloading = true
         downloadedURL = nil
@@ -230,7 +289,7 @@ struct FilePreview: Sendable {
         Task.detached { [weak self] in
             do {
                 let directory = try FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                let url = try FileBrowserIO.download(project, path: path, directory: directory)
+                let url = try folder ? FileBrowserIO.downloadFolder(project, path: path, directory: directory) : FileBrowserIO.download(project, path: path, directory: directory)
                 await MainActor.run {
                     self?.downloading = false
                     self?.downloadedURL = url
@@ -372,6 +431,10 @@ struct FilesPane: View {
     @ObservedObject var browser: FileBrowserModel
     @State private var hoveredPathID: String?
     @State private var linkedPath: String?
+    @State private var commitMessage = ""
+    @State private var showingCommit = false
+    @State private var gitBusy = false
+    @State private var gitMessage = ""
 
     private var visibleEntries: [RemoteEntry] {
         guard !browser.search.isEmpty else { return browser.entries }
@@ -393,6 +456,33 @@ struct FilesPane: View {
                 }
                 TextField("Filter this folder", text: $browser.search)
                     .textFieldStyle(DeskFieldStyle())
+                HStack(spacing: 8) {
+                    Menu {
+                        Button("Stage all") { runGit(["add", "-A", "--", "."]) }
+                        Button("Commit…") { showingCommit = true }
+                        Divider()
+                        Button("Push") { runGit(["push"]) }
+                        Button("Pull") { runGit(["pull"]) }
+                        Button("Fetch") { runGit(["fetch"]) }
+                    } label: {
+                        Label("Git", systemImage: "arrow.triangle.branch")
+                            .font(DeskTypography.controlLabel)
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .help("Git actions").disabled(gitBusy)
+                    Spacer()
+                    if gitBusy || browser.downloading { ProgressView().controlSize(.small) }
+                    Button { browser.download(path: browser.directory, folder: true) } label: {
+                        Image(systemName: "arrow.down.to.line").frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(DeskStyle.muted)
+                    .help("Download current folder as ZIP")
+                    .accessibilityLabel("Download current folder as ZIP")
+                    .disabled(browser.downloading)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(DeskStyle.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+                if !gitMessage.isEmpty { Text(gitMessage).font(.caption).textSelection(.enabled) }
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(visibleEntries) { entry in
@@ -436,6 +526,22 @@ struct FilesPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DeskStyle.background)
+        .sheet(isPresented: $showingCommit) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Commit staged changes").font(.headline)
+                TextField("Commit message", text: $commitMessage)
+                    .textFieldStyle(DeskFieldStyle())
+                HStack {
+                    Spacer()
+                    Button("Cancel") { showingCommit = false }
+                    Button("Commit") {
+                        let message = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+                        showingCommit = false
+                        runGit(["commit", "-m", message])
+                    }.disabled(commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || gitBusy)
+                }
+            }.padding(24).frame(width: 450)
+        }
         .sheet(isPresented: Binding(get: { linkedPath != nil }, set: { if !$0 { linkedPath = nil } })) {
             if let linkedPath {
                 VStack {
@@ -468,6 +574,24 @@ struct FilesPane: View {
                         .allowsHitTesting(false)
                 }
             }.allowsHitTesting(false)
+        }
+    }
+
+    private func runGit(_ arguments: [String]) {
+        guard !gitBusy else { return }
+        gitBusy = true
+        gitMessage = ""
+        let project = browser.project
+        Task {
+            let result = await Task.detached {
+                let command = "GIT_TERMINAL_PROMPT=0 git -C " + Command.shellQuote(project.path) + " " + arguments.map(Command.shellQuote).joined(separator: " ")
+                return project.isRemote ? Command.ssh(project.host, command, timeout: 120) : Command.run("/bin/zsh", ["-c", command], timeout: 120)
+            }.value
+            gitBusy = false
+            let output = [result.0, result.1].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n")
+            gitMessage = output.isEmpty ? (result.2 == 0 ? "Done" : "Git failed (\(result.2)).") : output
+            if result.2 == 0 && arguments.first == "commit" { commitMessage = "" }
+            browser.refreshGitStatus()
         }
     }
 

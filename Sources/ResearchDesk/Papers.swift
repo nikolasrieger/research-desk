@@ -8,9 +8,14 @@ struct ResearchPaper: Codable, Identifiable, Sendable {
     var year: String
     var category: String
     var tags: [String] = []
-    var url: URL { URL(string: "https://arxiv.org/abs/\(id)")! }
-    var pdfURL: URL { URL(string: "https://arxiv.org/pdf/\(id)")! }
+    var sourceURL: String? = nil
+    var url: URL { sourceURL.flatMap(URL.init(string:)) ?? URL(string: "https://arxiv.org/abs/\(id)")! }
+    var pdfURL: URL { sourceURL == nil ? URL(string: "https://arxiv.org/pdf/\(id)")! : url }
     var bibtex: String {
+        if sourceURL != nil {
+            let key = "paper" + String(id.filter { $0.isLetter || $0.isNumber }.prefix(32))
+            return "@misc{\(key),\n  title = {{\(Self.bibEscape(title))}},\n  url = {\(url.absoluteString)}\n}"
+        }
         let key = "arxiv" + id.filter { $0.isLetter || $0.isNumber }
         return """
         @misc{\(key),
@@ -133,7 +138,16 @@ final class ArxivFeed: NSObject, XMLParserDelegate {
     }
     func add(_ input: String, project: UUID) async -> String? {
         guard !busy else { return nil }
-        guard let id = ArxivID.parse(input) else { error = "Enter an arXiv abstract/PDF link or paper ID."; return nil }
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let id = ArxivID.parse(trimmed) else {
+            guard let url = URL(string: trimmed), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { error = "Enter a paper URL or arXiv ID."; return nil }
+            let id = url.absoluteString
+            if collections[project, default: []].contains(where: { $0.id == id }) { error = ""; return id }
+            let paper = ResearchPaper(id: id, title: url.host ?? id, authors: [], abstract: "", year: "", category: "", sourceURL: id)
+            var updated = collections
+            updated[project, default: []].insert(paper, at: 0)
+            return save(updated) ? id : nil
+        }
         if collections[project, default: []].contains(where: { $0.id == id }) { error = ""; return id }
         busy = true; error = ""
         defer { busy = false }
@@ -186,7 +200,7 @@ struct PapersPane: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                TextField("arXiv link or ID", text: $input).textFieldStyle(DeskFieldStyle())
+                TextField("Paper URL or arXiv ID", text: $input).textFieldStyle(DeskFieldStyle())
                     .onSubmit { add() }
                 Button("Add paper") { add() }.disabled(library.busy || input.isEmpty)
                 if library.busy { ProgressView().controlSize(.small) }
@@ -268,7 +282,7 @@ private struct PaperDetail: View {
                     VStack(alignment: .leading, spacing: 16) {
                         Text(paper.title).font(DeskTypography.detailTitle)
                         Text(paper.authors.joined(separator: ", ")).font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
-                        Text("arXiv:\(paper.id) · \(paper.year) · \(paper.category)").font(.caption).foregroundStyle(DeskStyle.muted)
+                        Text(paper.sourceURL == nil ? "arXiv:\(paper.id) · \(paper.year) · \(paper.category)" : paper.url.absoluteString).font(.caption).foregroundStyle(DeskStyle.muted)
                         Text(paper.abstract).font(DeskTypography.body).lineSpacing(5)
                         Divider()
                         Text(paper.bibtex).font(.system(size: 11, design: .monospaced))
@@ -282,8 +296,10 @@ private struct PaperDetail: View {
             }
     }
     @ViewBuilder private var readingActions: some View {
-        Button(showPDF ? "Details" : "Read PDF") { showPDF.toggle() }
-        Button("arXiv ↗") { NSWorkspace.shared.open(paper.url) }
+        if paper.sourceURL == nil || paper.url.pathExtension.lowercased() == "pdf" {
+            Button(showPDF ? "Details" : "Read PDF") { showPDF.toggle() }
+        }
+        Button(paper.sourceURL == nil ? "arXiv ↗" : "Open link ↗") { NSWorkspace.shared.open(paper.url) }
     }
     @ViewBuilder private var sharingActions: some View {
         Button(copied ? "Copied" : "Copy BibTeX") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(paper.bibtex, forType: .string); copied = true }
