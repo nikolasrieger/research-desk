@@ -874,6 +874,40 @@ enum Command {
         showRemoteBrowser = false
     }
 
+    func checkWorkspaceMove(_ source: Project, to target: Project) throws {
+        guard projects.contains(source) else { throw ResearchError.message("The source workspace has changed.") }
+        let key = StatisticsProject(target).id
+        guard !projects.contains(where: { StatisticsProject($0).id == key }) else {
+            throw ResearchError.message("Choose a destination that is not already registered in Research Desk.")
+        }
+        guard sessions[source.id]?.ended != false,
+              !BriefAgentStore.shared.chats(for: source).contains(where: \.running) else {
+            throw ResearchError.message("Close the active agent session before moving this workspace.")
+        }
+    }
+
+    func completeWorkspaceMove(_ source: Project, to target: Project) throws {
+        try checkWorkspaceMove(source, to: target)
+        guard let index = projects.firstIndex(of: source) else { return }
+        var updated = projects
+        updated[index] = target
+        try WorkspaceStorage.save(updated)
+        StatisticsStore.shared.moveWorkspace(from: source, to: target)
+        terminals.removeValue(forKey: source.id)?.stop()
+        sessions.removeValue(forKey: source.id)
+        BriefAgentStore.shared.clearWorkspaceSessions(source)
+        fileBrowsers.removeValue(forKey: source.id)
+        historyChecked.removeValue(forKey: source.id)
+        historyAttempted.removeValue(forKey: source.id)
+        history.removeValue(forKey: source.id)
+        saveHistory()
+        snapshots.removeValue(forKey: source.id)
+        projects = updated
+        defaults.set(try? JSONEncoder().encode(updated), forKey: "projects")
+        select(target)
+        refresh()
+    }
+
     func remove(_ project: Project) {
         sessions[project.id]?.stop()
         sessions.removeValue(forKey: project.id)
@@ -1043,7 +1077,9 @@ enum Command {
     @StateObject private var model = DeskModel()
     @StateObject private var statistics = StatisticsStore.shared
     @State private var showUsage = false
+    @State private var showSharedSkills = false
     @State private var showArchived = false
+    @State private var movingWorkspace: Project?
     @AppStorage("petVisible", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var petVisible = true
     @AppStorage("sidebarHidden", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var sidebarHidden = false
     var body: some Scene {
@@ -1121,6 +1157,7 @@ enum Command {
                                 Button("Mark unread") { BriefAgentStore.shared.mark(project, unread: true) }
                                 Divider()
                                 Button("Rename…") { model.prepareRename(project) }
+                                Button("Move workspace…") { movingWorkspace = project }
                                 Button("Archive workspace") { model.setArchived(project, archived: true) }
                                 Button("Remove from desk", role: .destructive) { model.remove(project) }
                             }
@@ -1138,6 +1175,7 @@ enum Command {
                         Menu {
                             Button("PaperDaily", systemImage: "book.closed") { model.selectPaperWorkspace() }
                             Divider()
+                            Button("Skills", systemImage: "sparkle") { showSharedSkills = true }
                             Button("Usage", systemImage: "chart.bar") { showUsage = true }
                             Button("Archived workspaces", systemImage: "archivebox") { showArchived = true }
                             Toggle("Show desk pet", isOn: $petVisible)
@@ -1180,7 +1218,7 @@ enum Command {
                     PaperWorkspace(model: model)
                 } else if let project = model.current {
                     ProjectDetail(project: project, snapshot: model.snapshots[project.id] ?? Snapshot(), model: model)
-                        .id(project.id)
+                        .id(StatisticsProject(project).id)
                 } else {
                     VStack(spacing: 16) {
                         DeskSpatialMark()
@@ -1220,6 +1258,8 @@ enum Command {
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
                 statistics.select(model.statisticsProject)
             }
+            .sheet(isPresented: $showSharedSkills) { SharedSkillsPane() }
+            .sheet(item: $movingWorkspace) { WorkspaceMovePane(source: $0, model: model) }
             .alert("Rename project", isPresented: $model.showRename) {
                 TextField("Project name", text: $model.renameText)
                 Button("Cancel", role: .cancel) {}

@@ -178,6 +178,10 @@ struct BriefAttachment: Identifiable {
         conversations[project.id, default: []].append(model)
         return model
     }
+    func clearWorkspaceSessions(_ project: Project) {
+        sessions.removeValue(forKey: project.id)
+        for chat in conversations.removeValue(forKey: project.id) ?? [] { chat.stop() }
+    }
     enum Activity { case idle, running, unread }
     func activity(for project: Project) -> Activity {
         let chats = chats(for: project)
@@ -801,7 +805,7 @@ struct BriefAttachment: Identifiable {
             guard let id = event["request_id"] as? String, let request = event["request"] as? [String: Any] else { return }
             if request["subtype"] as? String == "can_use_tool" {
                 permissions.append(BriefPermission(id: id, tool: request["tool_name"] as? String ?? "Tool", input: request["input"] as? [String: Any] ?? [:]))
-                status = "Waiting for tool approval"
+                status = request["tool_name"] as? String == "AskUserQuestion" ? "Waiting for your answers" : "Waiting for tool approval"
             } else {
                 transport?.send(["type": "control_response", "response": ["subtype": "error", "request_id": id, "error": "Unsupported debug client request"]])
             }
@@ -877,6 +881,22 @@ struct BriefAttachment: Identifiable {
             progress.append(message)
             if progress.count > 150 { progress.removeFirst(progress.count - 150) }
         }
+    }
+
+    func answerClaudeQuestion(_ permission: BriefPermission, answers: [String: String]) {
+        let questions = ClaudeQuestion.decode(permission.input)
+        guard agent == "claude", permission.tool == "AskUserQuestion",
+              permissions.contains(where: { $0.id == permission.id }), !questions.isEmpty,
+              questions.allSatisfy({ answers[$0.prompt]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }),
+              let transport else { return }
+        var input = permission.input
+        input["answers"] = answers
+        transport.send(["type": "control_response", "response": [
+            "subtype": "success", "request_id": permission.id,
+            "response": ["behavior": "allow", "updatedInput": input]
+        ]])
+        permissions.removeAll { $0.id == permission.id }
+        status = "Claude is working…"
     }
 
     func answer(_ permission: BriefPermission, allow: Bool) {
@@ -1347,6 +1367,7 @@ struct BriefAgentView: View {
     @State private var responseVisible = false
     @State private var customModel = ""
     @State private var showCustomModel = false
+    @State private var showSharedSkills = false
     private var file: BriefChangedFile? { session.changes.first { $0.id == fileID } ?? session.changes.first }
 
     var body: some View {
@@ -1531,6 +1552,9 @@ struct BriefAgentView: View {
                 .accessibilityLabel("Instruction to " + session.agentName)
             HStack(spacing: 8) {
                 modelSelector
+                Button("Skills", systemImage: "sparkle") { showSharedSkills = true }
+                    .buttonStyle(DeskButtonStyle(compact: true))
+                    .disabled(session.running || session.loadingHistory || session.reloading)
                 Spacer(minLength: 0)
                 Button {
                     dictation.toggle { text in
@@ -1552,6 +1576,18 @@ struct BriefAgentView: View {
             }
         }.padding(16).background { DeskMetalSurface() }
             .overlay(alignment: .top) { DeskStyle.edge.frame(height: 0.5) }
+            .sheet(isPresented: $showSharedSkills) {
+                SharedSkillsPane(project: session.project) { attachment, target in
+                    session.attachments.removeAll { $0.label == attachment.label }
+                    session.attachments.append(attachment)
+                    if !target.isEmpty {
+                        let line = "Skill target: " + target
+                        session.instruction += (session.instruction.isEmpty ? "" : "\n\n") + line
+                    } else if session.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        session.instruction = "Use the attached skill. Ask me for the target if it is unclear."
+                    }
+                }
+            }
     }
     private var modelSelector: some View {
         AgentModelMenu(
@@ -1585,6 +1621,7 @@ struct BriefAgentView: View {
         VStack(spacing: 14) {
             HStack(spacing: 0) {
                 DeskTab(title: "Progress", symbol: "waveform.path", selected: inspector == 0) { inspector = 0 }
+                DeskTab(title: "Jobs", symbol: "list.bullet.rectangle", selected: inspector == 3) { inspector = 3 }
                 DeskTab(title: "Files", selected: inspector == 1) { inspector = 1 }
                 if previewPath != nil {
                     DeskTab(title: "Preview", symbol: "doc", selected: inspector == 2) { inspector = 2 }
@@ -1592,7 +1629,9 @@ struct BriefAgentView: View {
                 }
                 Spacer(minLength: 0)
             }
-            if inspector == 2, let previewPath {
+            if inspector == 3 {
+                JobsPane(project: session.project).id(StatisticsProject(session.project).id)
+            } else if inspector == 2, let previewPath {
                 AgentFilePreview(project: session.project, path: previewPath, openLink: { openFileLink($0) }, sessionID: session.sessionID, agent: session.agent).id(previewPath)
             } else if inspector == 0 && !session.running && session.error.isEmpty && session.permissions.isEmpty && session.codexQuestions.isEmpty && session.pastActions.isEmpty {
                 VStack(spacing: 12) {
@@ -1624,7 +1663,15 @@ struct BriefAgentView: View {
                         ForEach($session.codexQuestions) { $question in
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(question.prompt).font(DeskTypography.controlLabel)
-                                if !question.options.isEmpty { Text(question.options.joined(separator: " · ")).font(.caption).foregroundStyle(DeskStyle.muted) }
+                                ForEach(Array(question.options.enumerated()), id: \.offset) { _, option in
+                                    Button {
+                                        question.answer = option
+                                    } label: {
+                                        Label(option, systemImage: question.answer == option ? "largecircle.fill.circle" : "circle")
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }.buttonStyle(DeskButtonStyle(compact: true))
+                                        .accessibilityAddTraits(question.answer == option ? .isSelected : [])
+                                }
                                 if question.secret { SecureField("Your answer", text: $question.answer).textFieldStyle(DeskFieldStyle()) }
                                 else { TextField("Your answer", text: $question.answer).textFieldStyle(DeskFieldStyle()) }
                             }
@@ -1634,14 +1681,24 @@ struct BriefAgentView: View {
                                 .disabled(session.codexQuestions.contains { $0.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                         }
                         ForEach(session.permissions) { permission in
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Allow \(permission.tool)?").font(DeskTypography.controlLabel)
-                                Text(permission.detail).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
-                                HStack {
-                                    Button("Decline") { session.answer(permission, allow: false) }
-                                    Button("Allow once") { session.answer(permission, allow: true) }
-                                }.buttonStyle(DeskButtonStyle())
-                            }.padding(12).background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 8))
+                            let questions = session.agent == "claude" && permission.tool == "AskUserQuestion"
+                                ? ClaudeQuestion.decode(permission.input) : []
+                            if !questions.isEmpty {
+                                ClaudeQuestionCard(questions: questions) { answers in
+                                    session.answerClaudeQuestion(permission, answers: answers)
+                                } cancel: {
+                                    session.answer(permission, allow: false)
+                                }
+                            } else {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("Allow \(permission.tool)?").font(DeskTypography.controlLabel)
+                                    Text(permission.detail).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
+                                    HStack {
+                                        Button("Decline") { session.answer(permission, allow: false) }
+                                        Button("Allow once") { session.answer(permission, allow: true) }
+                                    }.buttonStyle(DeskButtonStyle())
+                                }.padding(12).background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 8))
+                            }
                         }
                         if !session.pastActions.isEmpty {
                             AgentActionHistory(actions: session.pastActions, expanded: $historyExpanded)

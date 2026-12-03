@@ -2,6 +2,31 @@ import XCTest
 @testable import ResearchDesk
 
 final class StatisticsTests: XCTestCase {
+    @MainActor
+    func testWorkspaceMovePreservesHistoryAndAddsDestinationTokens() throws {
+        let folder = try root()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("statistics.json")
+        let source = Project(name: "Project", path: "/old")
+        var target = source
+        target.path = "/new"
+        target.host = "cluster"
+        let day = "2026-01-01"
+        let store = StatisticsStore(url: url)
+        store.register([source])
+        store.ingestProviders(["Claude": ["/old": [day: 40]]], host: "")
+        store.select(source, now: date(2026, 1, 1, 1))
+        store.select(nil, now: date(2026, 1, 1, 2))
+        store.moveWorkspace(from: source, to: target)
+        let restored = StatisticsStore(url: url)
+        restored.ingestProviders(["Claude": ["/new": [day: 15]]], host: "cluster")
+        let key = try XCTUnwrap(restored.projects.first?.id)
+        XCTAssertEqual(restored.projects.count, 1)
+        XCTAssertEqual(restored.tokens(year: 2026, project: key), 55)
+        XCTAssertEqual(restored.providerTokens(year: 2026, project: key).first?.1, 55)
+        XCTAssertEqual(restored.days(year: 2026, project: key).reduce(0) { $0 + $1.selectedSeconds }, 3600)
+    }
+
     private var calendar: Calendar {
         var value = Calendar(identifier: .gregorian)
         value.timeZone = TimeZone(identifier: "America/Vancouver")!

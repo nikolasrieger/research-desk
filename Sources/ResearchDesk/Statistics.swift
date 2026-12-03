@@ -115,6 +115,57 @@ struct StatisticsDay: Identifiable, Sendable {
         writer.sync {} // Drain the small final checkpoint before application termination.
         timer?.invalidate(); timer = nil
     }
+    func moveWorkspace(from source: Project, to destination: Project) {
+        checkpoint()
+        let old = StatisticsProject(source), new = StatisticsProject(destination)
+        let canonical = resolvedProject(old.id)
+        guard canonical != new.id else { return }
+        state.projects[old.id] = old
+        state.projects[new.id] = new
+        // Keep the original ledger key and record each machine/path as a data source.
+        if state.mergedTokenDays == nil { state.mergedTokenDays = [:] }
+        if state.mergedTokenDays?[canonical] == nil {
+            let originalTokens = state.tokenDays?[canonical]
+            state.mergedTokenDays?[canonical] = originalTokens
+        }
+        if let totals = state.tokenDays?.removeValue(forKey: new.id) {
+            state.mergedTokenDays?[new.id] = totals
+            if state.tokenDays?[canonical] == nil { state.tokenDays?[canonical] = [:] }
+            for (day, count) in totals { state.tokenDays?[canonical]?[day, default: 0] += count }
+        }
+        for provider in Array((state.providerTokenDays ?? [:]).keys) {
+            var values = state.providerTokenDays?[provider] ?? [:]
+            var sources = state.providerTokenSources?[provider] ?? [:]
+            if sources[canonical] == nil { sources[canonical] = values[canonical] }
+            if let totals = values.removeValue(forKey: new.id) {
+                sources[new.id] = totals
+                for (day, count) in totals { values[canonical, default: [:]][day, default: 0] += count }
+            }
+            state.providerTokenDays?[provider] = values
+            if state.providerTokenSources == nil { state.providerTokenSources = [:] }
+            state.providerTokenSources?[provider] = sources
+        }
+        if let days = state.selectedSeconds.removeValue(forKey: new.id) {
+            for (day, seconds) in days { state.selectedSeconds[canonical, default: [:]][day, default: 0] += seconds }
+        }
+        if let days = state.selectedHourSeconds?.removeValue(forKey: new.id) {
+            for (day, hours) in days {
+                for (hour, seconds) in hours { state.selectedHourSeconds?[canonical, default: [:]][day, default: [:]][hour, default: 0] += seconds }
+            }
+        }
+        for id in Array(state.jobs.keys) where state.jobs[id]?.project == new.id { state.jobs[id]?.project = canonical }
+        if state.mergedProjects == nil { state.mergedProjects = [:] }
+        state.mergedProjects?[new.id] = canonical
+        dirty = true
+        checkpoint()
+        writer.sync {}
+    }
+
+    func formerHosts(for projects: [Project]) -> Set<String> {
+        let active = Set(projects.map { resolvedProject(StatisticsProject($0).id) })
+        return Set(state.projects.values.filter { active.contains(resolvedProject($0.id)) }.map(\.host))
+    }
+
     func register(_ projects: [Project]) {
         for project in projects {
             let item = StatisticsProject(project)
@@ -174,7 +225,7 @@ struct StatisticsDay: Identifiable, Sendable {
         for project in projects where aliases[project.id] == nil && !mergedTargets.contains(project.id) {
             values[project.id] = observed[project.id] ?? [:]
         }
-        for target in mergedTargets where state.projects[target]?.host == host {
+        for target in mergedTargets {
             var combined: [String: Int64] = [:]
             for (source, days) in sources where resolvedProject(source) == target {
                 for (day, count) in days { combined[day, default: 0] += count }
@@ -307,6 +358,7 @@ struct StatisticsPane: View {
     private var totalJobs: Int { days.reduce(0) { $0 + $1.jobs } }
     private var hours: Double { days.reduce(0) { $0 + $1.computeSeconds } / 3600 }
     @State private var hourlySlide = false
+    @State private var footerHeight: CGFloat = 0
     private var selectedHours: Double { days.reduce(0) { $0 + $1.selectedSeconds } / 3600 }
     private var shownDay: StatisticsDay? { days.first { $0.id == selected } }
     private var totalTokens: Int64 { days.reduce(0) { $0 + $1.tokens } }
@@ -392,29 +444,33 @@ struct StatisticsPane: View {
 
                     }.font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
                 }.padding(20).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 12))
-                metricDetails
-                if let day = shownDay {
-                    HStack(alignment: .top, spacing: 32) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(day.date.formatted(date: .complete, time: .omitted)).font(DeskTypography.sectionTitle)
-                            Text("\(day.jobs) jobs · \(String(format: "%.2f", day.selectedSeconds / 3600)) h spent · \(day.tokens.formatted()) tokens")
-                                .font(.caption).foregroundStyle(DeskStyle.muted)
-                        }
-                        Spacer()
-                    }.padding(.horizontal, 4)
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        if let refreshed { Text("Updated " + refreshed.formatted(date: .omitted, time: .shortened)) }
-                        Spacer()
-                        if !failures.isEmpty {
-                            Label("Some hosts unavailable", systemImage: "wifi.slash")
-                                .help(failures.joined(separator: ", ") + ". Cached statistics are retained.")
-                        }
+                metricDetails(viewportHeight: viewport.size.height)
+                VStack(alignment: .leading, spacing: 22) {
+                    if let day = shownDay {
+                        HStack(alignment: .top, spacing: 32) {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Text(day.date.formatted(date: .complete, time: .omitted)).font(DeskTypography.sectionTitle)
+                                Text("\(day.jobs) jobs · \(String(format: "%.2f", day.selectedSeconds / 3600)) h spent · \(day.tokens.formatted()) tokens")
+                                    .font(.caption).foregroundStyle(DeskStyle.muted)
+                            }
+                            Spacer()
+                        }.padding(.horizontal, 4)
                     }
-                    if !store.error.isEmpty { Text(store.error) }
-                }.font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            if let refreshed { Text("Updated " + refreshed.formatted(date: .omitted, time: .shortened)) }
+                            Spacer()
+                            if !failures.isEmpty {
+                                Label("Some hosts unavailable", systemImage: "wifi.slash")
+                                    .help(failures.joined(separator: ", ") + ". Cached statistics are retained.")
+                            }
+                        }
+                        if !store.error.isEmpty { Text(store.error) }
+                    }.font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
+                .coordinateSpace(name: "statisticsContent")
         }.background(DeskStyle.background)
         }
         .task { store.register(projects); store.checkpoint(); rebuild(); await refresh() }
@@ -436,10 +492,10 @@ struct StatisticsPane: View {
         }.buttonStyle(.plain).help(detail).accessibilityAddTraits(metric == index ? .isSelected : [])
     }
     private func color(_ level: Int) -> Color { level == 0 ? Color.white.opacity(0.04) : DeskStyle.highlight.opacity([0, 0.23, 0.43, 0.68, 0.95][level]) }
-    @ViewBuilder private var metricDetails: some View {
+    @ViewBuilder private func metricDetails(viewportHeight: CGFloat) -> some View {
         switch metric {
         case 0:
-            RunningJobsOverview(projects: projects)
+            RunningJobsOverview(projects: projects, viewportHeight: viewportHeight, footerSpace: footerHeight + 22)
         case 1:
             if hourlySlide {
                 hourlyCard("Mean compute usage by hour", compute: true)
@@ -593,7 +649,7 @@ struct StatisticsPane: View {
     private func refresh() async {
         guard !loading else { return }
         loading = true; failures = []
-        let hosts = Array(Set(projects.map(\.host)))
+        let hosts = Array(Set(projects.map(\.host)).union(store.formerHosts(for: projects)))
         for batch in stride(from: 0, to: hosts.count, by: 4) {
             if Task.isCancelled { loading = false; return }
             let results = await withTaskGroup(of: (String, [DeskJob]?).self) { group in

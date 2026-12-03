@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Skills · Research Desk design study</title>
+<style>
+:root{color-scheme:dark;--bg:#252525;--panel:#202020;--edge:#ffffff19;--text:#ddd;--muted:#aaa;--accent:#88bcea;font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:#171717;color:var(--text);padding:clamp(10px,3vw,42px)}button,select,input,textarea{font:inherit;color:inherit}button,select{background:#303030;border:1px solid var(--edge);border-radius:8px;padding:8px 11px;cursor:pointer}button:hover{background:#393939}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button:disabled{opacity:.45;cursor:default}
+.window{max-width:1200px;margin:auto;border:1px solid var(--edge);border-radius:15px;overflow:hidden;background:var(--bg);box-shadow:0 24px 65px #0005}
+.chrome{height:35px;background:#1b1b1b;display:flex;gap:8px;align-items:center;padding:0 15px;border-bottom:1px solid var(--edge)}.chrome i{width:10px;height:10px;border-radius:50%;background:#555}
+.layout{display:grid;grid-template-columns:185px minmax(0,1fr);min-height:660px}.sidebar{background:var(--panel);border-right:1px solid var(--edge);padding:19px 12px}.brand{font-weight:650;padding:3px 8px 24px}.workspace{padding:10px 8px;background:#263643;border-radius:8px;overflow-wrap:anywhere}.muted,small{color:var(--muted)}small{font-size:12px}.sidebar small{display:block;margin:0 8px 9px}
+main{min-width:0;display:flex;flex-direction:column}.tabs{display:flex;gap:20px;padding:13px 18px;border-bottom:1px solid var(--edge);color:var(--muted);overflow:auto;white-space:nowrap}.tabs strong{color:var(--text);font-weight:600}.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 18px}.toolbar label{color:var(--muted)}
+.chat{margin:0 18px 18px;border:1px solid var(--edge);border-radius:12px;padding:18px;display:flex;flex-direction:column;flex:1;min-height:150px}.chat h1{font-size:18px;font-weight:600;margin:0 0 7px}.chat p{color:var(--muted);margin:0}
+.skills{margin:0 18px 12px;background:#202020;border:1px solid var(--edge);border-radius:12px;overflow:hidden}.skills[hidden]{display:none}.skillhead{padding:13px;display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--edge)}.skillhead strong{white-space:nowrap}.skillhead input{margin-left:auto;min-width:0;width:180px;background:#292929;border:1px solid var(--edge);border-radius:7px;padding:7px 9px}.split{display:grid;grid-template-columns:minmax(155px,.9fr) minmax(0,1.25fr)}.list{padding:8px;max-height:295px;overflow:auto;border-right:1px solid var(--edge)}.row{display:block;width:100%;border-color:transparent;background:transparent;text-align:left;margin-bottom:3px}.row[aria-pressed=true]{background:#263643;border-color:#3b5266}.row small{display:block;margin-top:4px}.detail{padding:16px;min-width:0}.detail h2{font-size:16px;margin:0 0 6px}.detail p{line-height:1.5}.detail pre{font:12px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#191919;padding:12px;border-radius:8px;min-height:80px}.primary{background:#273c4e;border-color:#405e77;color:#b7dcfa}.primary:hover{background:#324e65}
+.composer{margin:0 18px 18px;display:flex;flex-direction:column;gap:8px}.composer textarea{width:100%;resize:vertical;background:#202020;border:1px solid var(--edge);border-radius:9px;padding:11px;min-height:70px}.actions{display:flex;align-items:center;gap:10px}.actions small{margin-left:auto}
+@media(max-width:690px){.layout{display:block}.sidebar{display:none}.split{grid-template-columns:1fr}.list{border-right:0;border-bottom:1px solid var(--edge);max-height:160px}.toolbar{flex-wrap:wrap}}
+.layout{min-height:560px}.toolbar{justify-content:flex-end}.chat{border:0;padding:24px 14px}.chat h1{font-size:16px}.composer{position:relative}.skills{position:absolute;bottom:42px;left:0;width:min(390px,100%);margin:0;z-index:1;box-shadow:0 12px 32px #0007}.skillhead{justify-content:space-between}.skillhead input{margin:0;width:auto;flex:1}.list{border:0;max-height:230px}.row{padding:9px 10px}.row small{margin-top:3px}.detail{padding:0 12px 12px}.detail details{font-size:12px;color:var(--muted);margin:2px 0 10px}.detail summary{cursor:pointer}.detail pre{min-height:0}.actions{flex-wrap:wrap}.actions select{padding:6px 8px}.chat p{font-size:13px}
+</style>
+</head>
+<body>
+<div class="window">
+<div class="chrome" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="layout">
+<aside class="sidebar"><div class="brand">Research Desk</div><small>Workspace</small><div class="workspace">eeg-gaze-decoding</div></aside>
+<main>
+<nav class="tabs" aria-label="Workspace tabs"><strong>Agent console</strong><span>Terminal</span><span>Notes</span><span>Papers</span></nav>
+<section class="chat"><h1>Decoding experiments</h1><p>What would you like to work on?</p></section>
+<div class="composer">
+  <textarea id="draft" aria-label="Instruction draft" placeholder="Write an instruction…"></textarea>
+  <div class="actions">
+    <button id="toggle" aria-expanded="false" aria-controls="skills">Skills</button>
+    <select id="agent" aria-label="Agent"><option>Claude Code</option><option>Codex</option></select>
+    <select id="host" aria-label="Workspace host"><option value="mac">This Mac</option><option value="ssh">nugget · SSH</option></select>
+    <small id="status" role="status">Design preview</small>
+  </div>
+  <section class="skills" id="skills" aria-label="Skills picker" hidden>
+    <div class="skillhead"><input type="search" id="search" placeholder="Find a skill" aria-label="Find a skill"><button id="close" aria-label="Close skills">×</button></div>
+    <div id="list" class="list" aria-label="Available skills"></div>
+    <div class="detail" id="detail"></div>
+  </section>
+</div>
+</main>
+</div>
+</div>
+<script>
+const skills = [
+  {id:'audit-splits', title:'Audit evaluation splits', scope:'Project', hosts:['mac','ssh'], agents:['Claude Code','Codex'], description:'Check whether evaluation subjects appear in training, validation, or preprocessing inputs.', preview:'Inspect the evaluation config and split manifests. List participant overlap and flag transforms fitted before the split. Summarize findings with file references.'},
+  {id:'compare-baseline', title:'Compare to baseline', scope:'Project', hosts:['mac','ssh'], agents:['Claude Code'], description:'Compare a run with the reference baseline under matched evaluation settings.', preview:'Read the selected run and baseline metrics. Verify matching splits and metric definitions before comparing results.'},
+  {id:'run-manifest', title:'Assemble run manifest', scope:'User', hosts:['mac'], agents:['Claude Code','Codex'], description:'Record the commit, configuration, seed, and outputs needed to reproduce a run.', preview:'Collect the current commit, config path, random seed, and output paths. Draft a manifest for review.'},
+  {id:'review-slurm', title:'Review a Slurm run', scope:'Host', hosts:['ssh'], agents:['Claude Code','Codex'], description:'Review logs and resource usage for a registered cluster job.', preview:'Read the job record and log. Identify the exit reason and suggest what to verify before retrying.'}
+];
+const el = id => document.getElementById(id);
+let selected = skills[0].id;
+function render() {
+  const host = el('host').value, agent = el('agent').value, query = el('search').value.toLowerCase().trim();
+  const shown = skills.filter(s => s.agents.includes(agent) && (s.title+' '+s.id).toLowerCase().includes(query));
+  const active = shown.find(s => s.id === selected) || shown[0];
+  selected = active?.id;
+  el('list').replaceChildren();
+  for (const s of shown) {
+    const b = document.createElement('button');
+    b.className = 'row';
+    b.setAttribute('aria-pressed', String(s.id === selected));
+    b.append(s.title);
+    const meta = document.createElement('small');
+    meta.textContent = s.scope + (s.hosts.includes(host) ? '' : ' · Not on this host');
+    b.append(meta);
+    b.onclick = () => { selected = s.id; render(); el('list').querySelector('[aria-pressed=true]').focus(); };
+    el('list').append(b);
+  }
+  el('detail').replaceChildren();
+  if (!active) { el('detail').textContent = 'No matching skills.'; return; }
+  const available = active.hosts.includes(host);
+  const add = (tag, text) => { const n = document.createElement(tag); n.textContent = text; el('detail').append(n); return n; };
+  const preview = add('details', '');
+  const summary = document.createElement('summary');
+  summary.textContent = 'Preview instructions';
+  preview.append(summary);
+  const instructions = document.createElement('pre');
+  instructions.textContent = active.preview;
+  preview.append(instructions);
+  const b = add('button', available ? 'Insert into draft' : 'Unavailable on this host');
+  b.className = 'primary';
+  b.disabled = !available;
+  b.onclick = () => {
+    const mention = (agent === 'Claude Code' ? '/' : '$') + active.id;
+    el('draft').value = [mention, el('draft').value.trim()].filter(Boolean).join(' ');
+    setOpen(false);
+    el('status').textContent = 'Skill added to draft';
+    el('draft').focus();
+  };
+}
+function setOpen(open) {
+  el('skills').hidden = !open;
+  el('toggle').setAttribute('aria-expanded', String(open));
+}
+el('toggle').onclick = () => { const open = el('skills').hidden; setOpen(open); if (open) el('search').focus(); };
+el('skills').addEventListener('keydown', event => {
+  if (event.key === 'Escape') { setOpen(false); el('toggle').focus(); }
+});
+el('close').onclick = () => { setOpen(false); el('toggle').focus(); };
+for (const id of ['host','agent']) el(id).onchange = render;
+el('search').oninput = render;
+render();
+</script>
+</body>
+</html>

@@ -194,7 +194,8 @@ struct ArtifactsPane: View {
                 .buttonStyle(DeskButtonStyle(compact: true))
                 .help(sidebarVisible ? "Hide recent artifacts" : "Show recent artifacts")
                 .accessibilityLabel(sidebarVisible ? "Hide recent artifacts" : "Show recent artifacts")
-                TextField("Link or HTML path", text: $input).textFieldStyle(DeskFieldStyle()).onSubmit { open() }
+                TextField("Link or HTML path", text: $input)
+                    .help("Use an absolute path for HTML on the workspace host, or Choose file for HTML on this Mac.").textFieldStyle(DeskFieldStyle()).onSubmit { open() }
                 Button("Open") { open() }.disabled(input.isEmpty)
                 Button("Choose file…") { chooseHTML() }
                 Button("From chat") { discover() }.disabled(session?.agent != "claude" || loading)
@@ -257,7 +258,15 @@ struct ArtifactsPane: View {
                         guard FileManager.default.isReadableFile(atPath: path) else { throw ResearchError.message("HTML file could not be read.") }
                         return nil
                     }
-                    return try ArtifactHTML.snapshot(project: project, path: path, force: force, cancellation: cancellation)
+                    var previewProject = project
+                    let page = URL(fileURLWithPath: path).standardizedFileURL
+                    if !FileBrowserIO.containsPath(page.path, in: project.path) {
+                        guard value.hasPrefix("/") else {
+                            throw ResearchError.message("Enter an absolute path to open an artifact outside the workspace.")
+                        }
+                        previewProject.path = page.deletingLastPathComponent().path
+                    }
+                    return try ArtifactHTML.snapshot(project: previewProject, path: page.path, force: force, cancellation: cancellation)
                 }
             }.value
             guard request == token else { return }
