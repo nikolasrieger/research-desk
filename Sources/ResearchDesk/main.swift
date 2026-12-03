@@ -681,15 +681,12 @@ enum Command {
     @Published var statisticsSelected = false
     @Published var storageError = ""
     @Published var busy = false
+    @Published var showLocalFolder = false
     @Published var showRemote = false
     @Published var remoteHost = ""
     @Published var remotePath = ""
     @Published var sshHosts: [String] = []
     @Published var showRemoteBrowser = false
-    @Published var remoteBrowsePath = ""
-    @Published var remoteEntries: [RemoteEntry] = []
-    @Published var remoteBrowserBusy = false
-    @Published var remoteBrowserError = ""
     @Published var agentError = ""
     @Published var paperError = ""
     @Published var paperRepository = ""
@@ -813,24 +810,18 @@ enum Command {
         if let data = try? JSONEncoder().encode(notes) { defaults.set(data, forKey: "projectNotes") }
     }
 
-    func addLocal() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add projects"
-        if panel.runModal() == .OK {
-            for url in panel.urls {
-                let path = url.path
-                guard !projects.contains(where: { $0.path == path && !$0.isRemote }) else { continue }
-                let project = Project(name: url.lastPathComponent, path: path)
-                projects.append(project)
-                selected = project.id
-                paperSelected = false
-                statisticsSelected = false
-            }
-            persist(); refresh()
+    func addLocal() { showLocalFolder = true }
+
+    func addLocalFolders(_ folders: [URL]) {
+        for folder in folders {
+            let url = folder.standardizedFileURL
+            guard !projects.contains(where: { $0.path == url.path && !$0.isRemote }) else { continue }
+            let project = Project(name: url.lastPathComponent, path: url.path)
+            projects.append(project)
+            select(project)
         }
+        persist()
+        refresh()
     }
 
     func addRemote() {
@@ -847,31 +838,6 @@ enum Command {
         sshHosts = SSHHosts.configured()
         remoteHost = sshHosts.first ?? ""
         showRemote = true
-    }
-
-    func browseRemote(_ path: String? = nil) {
-        let host = remoteHost
-        guard !host.isEmpty else { return }
-        remoteBrowserBusy = true
-        remoteBrowserError = ""
-        let target = path ?? (remotePath.isEmpty ? "~" : remotePath)
-        Task.detached { [weak self] in
-            let (listing, error) = Command.remoteListing(host: host, path: target)
-            await MainActor.run {
-                guard let self, self.remoteHost == host else { return }
-                self.remoteBrowserBusy = false
-                self.remoteBrowserError = error
-                if let listing {
-                    self.remoteBrowsePath = listing.path
-                    self.remoteEntries = listing.entries
-                }
-            }
-        }
-    }
-
-    func chooseRemoteFolder() {
-        remotePath = remoteBrowsePath
-        showRemoteBrowser = false
     }
 
     func checkWorkspaceMove(_ source: Project, to target: Project) throws {
@@ -1265,6 +1231,9 @@ enum Command {
                 Button("Cancel", role: .cancel) {}
                 Button("Save") { model.renameProject() }
             }
+            .sheet(isPresented: $model.showLocalFolder) {
+                ProjectFolderPicker(host: "", initialPath: model.current.flatMap { $0.isRemote ? nil : $0.path } ?? FileManager.default.homeDirectoryForCurrentUser.path) { model.addLocalFolders($0) }
+            }
             .sheet(isPresented: $model.showRemote) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Add SSH project").font(.title2.bold())
@@ -1279,46 +1248,14 @@ enum Command {
                         TextField("Absolute project path", text: $model.remotePath)
                         Button("Browse…") {
                             model.showRemoteBrowser = true
-                            model.browseRemote()
                         }.disabled(model.remoteHost.isEmpty)
                     }
                     HStack { Spacer(); Button("Cancel") { model.showRemote = false }; Button("Add") { model.addRemote() }.buttonStyle(DeskButtonStyle(prominent: true)).disabled(model.remoteHost.isEmpty || !model.remotePath.hasPrefix("/")) }
                 }.padding(24).frame(width: 520)
                 .sheet(isPresented: $model.showRemoteBrowser) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Browse \(model.remoteHost)").font(.title2.bold())
-                        HStack {
-                            Button { model.browseRemote(URL(fileURLWithPath: model.remoteBrowsePath).deletingLastPathComponent().path) } label: {
-                                Label("Up", systemImage: "arrow.up")
-                            }.disabled(model.remoteBrowserBusy || model.remoteBrowsePath == "/" || model.remoteBrowsePath.isEmpty)
-                            Text(model.remoteBrowsePath.isEmpty ? "Connecting…" : model.remoteBrowsePath)
-                                .font(.caption.monospaced()).textSelection(.enabled)
-                            Spacer()
-                            if model.remoteBrowserBusy { ProgressView().controlSize(.small) }
-                        }
-                        if !model.remoteBrowserError.isEmpty {
-                            DeskErrorBanner(message: model.remoteBrowserError, title: "Could not browse remote files")
-                        }
-                        List(model.remoteEntries) { entry in
-                            HStack {
-                                Image(systemName: entry.directory ? "folder" : "doc")
-                                if entry.directory {
-                                    Button(entry.name) {
-                                        model.browseRemote(URL(fileURLWithPath: model.remoteBrowsePath).appendingPathComponent(entry.name).path)
-                                    }.buttonStyle(.plain)
-                                } else {
-                                    Text(entry.name).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        HStack {
-                            Spacer()
-                            Button("Cancel") { model.showRemoteBrowser = false }
-                            Button("Choose this folder") { model.chooseRemoteFolder() }
-                                .buttonStyle(DeskButtonStyle(prominent: true))
-                                .disabled(model.remoteBrowsePath.isEmpty || model.remoteBrowserBusy)
-                        }
-                    }.padding(24).frame(width: 620, height: 520)
+                    ProjectFolderPicker(host: model.remoteHost, initialPath: model.remotePath.isEmpty ? "~" : model.remotePath) { folders in
+                        if let folder = folders.first { model.remotePath = folder.path }
+                    }
                 }
             }
         }
