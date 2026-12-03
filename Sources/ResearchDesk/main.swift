@@ -500,6 +500,7 @@ struct Project: Identifiable, Codable, Hashable, Sendable {
     var name: String
     var path: String
     var host: String = ""
+    var archived: Bool? = nil
     var isRemote: Bool { !host.isEmpty }
 }
 
@@ -739,12 +740,20 @@ enum Command {
         paperRepository = defaults.string(forKey: "paperRepository") ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Documents/Projects/paper-app").path
         let previousSelection = defaults.string(forKey: "selectedWorkspaceID").flatMap(UUID.init(uuidString:))
-        selected = projects.contains(where: { $0.id == previousSelection }) ? previousSelection : projects.first?.id
+        selected = projects.contains(where: { $0.id == previousSelection && $0.archived != true }) ? previousSelection : projects.first(where: { $0.archived != true })?.id
         paperSelected = defaults.bool(forKey: "paperSelected")
         refresh()
     }
 
     var current: Project? { projects.first { $0.id == selected } }
+    var activeProjects: [Project] { projects.filter { $0.archived != true } }
+    var archivedProjects: [Project] { projects.filter { $0.archived == true } }
+    func setArchived(_ project: Project, archived: Bool) {
+        guard let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
+        projects[index].archived = archived
+        if archived && selected == project.id { selected = activeProjects.first?.id }
+        persist()
+    }
     var statisticsProject: Project? { statisticsSelected || ideasSelected || paperSelected ? nil : current }
     var statisticsSelectionKey: String? { statisticsProject.map { StatisticsProject.key(host: $0.host, path: $0.path) } }
 
@@ -883,7 +892,7 @@ enum Command {
             Command.closeSSHConnections(hosts: [project.host])
         }
         snapshots.removeValue(forKey: project.id)
-        if selected == project.id { selected = projects.first?.id }
+        if selected == project.id { selected = activeProjects.first?.id }
         persist()
     }
 
@@ -1034,6 +1043,7 @@ enum Command {
     @StateObject private var model = DeskModel()
     @StateObject private var statistics = StatisticsStore.shared
     @State private var showUsage = false
+    @State private var showArchived = false
     @AppStorage("petVisible", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var petVisible = true
     @AppStorage("sidebarHidden", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var sidebarHidden = false
     var body: some Scene {
@@ -1070,7 +1080,7 @@ enum Command {
                         .padding(.horizontal, 12).padding(.bottom, 18)
                     HStack(spacing: 7) {
                         Text("Workspaces").font(DeskTypography.controlLabel)
-                        Text("\(model.projects.count)")
+                        Text("\(model.activeProjects.count)")
                             .font(.system(size: 10, weight: .medium, design: .rounded))
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Color.white.opacity(0.055), in: Capsule())
@@ -1079,7 +1089,7 @@ enum Command {
                         .padding(.horizontal, 24).padding(.bottom, 12)
                     ScrollView {
                         LazyVStack(spacing: 5) {
-                        ForEach(model.projects) { project in
+                        ForEach(model.activeProjects) { project in
                                 HStack(spacing: 11) {
                                     Image(systemName: project.isRemote ? "network" : "folder.fill")
                                         .font(DeskTypography.body)
@@ -1111,6 +1121,7 @@ enum Command {
                                 Button("Mark unread") { BriefAgentStore.shared.mark(project, unread: true) }
                                 Divider()
                                 Button("Rename…") { model.prepareRename(project) }
+                                Button("Archive workspace") { model.setArchived(project, archived: true) }
                                 Button("Remove from desk", role: .destructive) { model.remove(project) }
                             }
                         }
@@ -1128,6 +1139,7 @@ enum Command {
                             Button("PaperDaily", systemImage: "book.closed") { model.selectPaperWorkspace() }
                             Divider()
                             Button("Usage", systemImage: "chart.bar") { showUsage = true }
+                            Button("Archived workspaces", systemImage: "archivebox") { showArchived = true }
                             Toggle("Show desk pet", isOn: $petVisible)
                             Divider()
                             Button("Open local folder…", systemImage: "folder.badge.plus") { model.addLocal() }
@@ -1149,6 +1161,7 @@ enum Command {
                         Spacer()
                     }.padding(.horizontal, 18).padding(.vertical, 12)
                     .sheet(isPresented: $showUsage) { ClaudeUsagePane() }
+                    .sheet(isPresented: $showArchived) { ArchivedWorkspacesPane(model: model) }
                 }
                 .background { DeskVibrancy().overlay(DeskStyle.sidebar.opacity(0.72)) }
                 .overlay(alignment: .trailing) {
