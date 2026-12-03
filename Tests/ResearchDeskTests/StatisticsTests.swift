@@ -16,6 +16,22 @@ final class StatisticsTests: XCTestCase {
         return url
     }
     @MainActor
+    func testHourlyBucketsUseLocalClockTime() throws {
+        let iso = ISO8601DateFormatter()
+        for (zone, stamp) in [("UTC", "2026-01-01T01:45:00Z"),
+                              ("America/Vancouver", "2026-01-01T09:45:00Z")] {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+            let start = try XCTUnwrap(iso.date(from: stamp))
+            var buckets: [Int: Double] = [:]
+            StatisticsStore.splitHours(start: start, end: start.addingTimeInterval(1800), calendar: calendar) { _, hour, seconds in
+                buckets[hour, default: 0] += seconds
+            }
+            XCTAssertEqual(buckets, [1: 900, 2: 900])
+        }
+    }
+
+    @MainActor
     func testSelectionSpansMidnightPausesAndSurvivesRestartWithoutCountingClosedTime() throws {
         let root = try root(); defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("stats.json")

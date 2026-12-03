@@ -1585,7 +1585,6 @@ struct BriefAgentView: View {
         VStack(spacing: 14) {
             HStack(spacing: 0) {
                 DeskTab(title: "Progress", symbol: "waveform.path", selected: inspector == 0) { inspector = 0 }
-                DeskTab(title: "Jobs", symbol: "list.bullet.rectangle", selected: inspector == 3) { inspector = 3 }
                 DeskTab(title: "Files", selected: inspector == 1) { inspector = 1 }
                 if previewPath != nil {
                     DeskTab(title: "Preview", symbol: "doc", selected: inspector == 2) { inspector = 2 }
@@ -1593,9 +1592,7 @@ struct BriefAgentView: View {
                 }
                 Spacer(minLength: 0)
             }
-            if inspector == 3 {
-                JobsPane(project: session.project).id(session.project.host + ":" + session.project.path)
-            } else if inspector == 2, let previewPath {
+            if inspector == 2, let previewPath {
                 AgentFilePreview(project: session.project, path: previewPath, openLink: { openFileLink($0) }, sessionID: session.sessionID, agent: session.agent).id(previewPath)
             } else if inspector == 0 && !session.running && session.error.isEmpty && session.permissions.isEmpty && session.codexQuestions.isEmpty && session.pastActions.isEmpty {
                 VStack(spacing: 12) {
