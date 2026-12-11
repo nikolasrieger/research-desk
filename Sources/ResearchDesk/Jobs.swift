@@ -197,17 +197,10 @@ struct RunningJobsOverview: View {
     }
     private var runningJobList: some View {
         let rows = runningJobs
-        let offline = hosts.contains { model.snapshots[$0]?.error.isEmpty == false }
         let bodyHeight = CGFloat(rows.isEmpty ? 56 : rows.count * 54)
-        let noticeHeight: CGFloat = offline ? 36 : 0
         let availableHeight = max(54, viewportHeight - listTop - footerSpace - 44)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if offline {
-                    Label("Some hosts unavailable", systemImage: "wifi.slash")
-                        .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
-                        .padding(.horizontal, 12).frame(height: 36, alignment: .leading)
-                }
                 if rows.isEmpty && !model.refreshing {
                     Text("No running jobs").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                         .frame(maxWidth: .infinity).frame(height: 56)
@@ -222,7 +215,7 @@ struct RunningJobsOverview: View {
             }
         }
         .scrollIndicators(.visible)
-        .frame(height: min(availableHeight, bodyHeight + noticeHeight))
+        .frame(height: min(availableHeight, bodyHeight))
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.frame(in: .named("statisticsContent")).minY
         } action: { listTop = $0 }
