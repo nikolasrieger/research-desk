@@ -167,10 +167,10 @@ final class ArxivFeed: NSObject, XMLParserDelegate {
     static func tags(_ text: String) -> [String] {
         Array(Set(text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })).sorted()
     }
-    func remove(_ paper: String, project: UUID) {
+    @discardableResult func remove(_ paper: String, project: UUID) -> Bool {
         var updated = collections
         updated[project]?.removeAll { $0.id == paper }
-        _ = save(updated)
+        return save(updated)
     }
     @discardableResult func save(_ updated: [UUID: [ResearchPaper]]) -> Bool {
         guard canSave else { return false }
@@ -184,10 +184,7 @@ final class ArxivFeed: NSObject, XMLParserDelegate {
 
 struct PapersPane: View {
     let project: Project
-    @ObservedObject var model: DeskModel
     @ObservedObject var library: PaperLibrary
-    let showAgent: () -> Void
-    let showTerminal: () -> Void
     @State private var input = ""
     @State private var selected: String?
     @State private var filter = ""
@@ -216,30 +213,50 @@ struct PapersPane: View {
                         Spacer()
                         Text("\(visible.count)").font(DeskTypography.codeSmall).foregroundStyle(DeskStyle.muted)
                     }
-                    ScrollView {
-                        LazyVStack(spacing: 3) {
-                            ForEach(visible) { paper in
-                                Button { selected = paper.id } label: {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(paper.title).font(DeskTypography.controlLabel).lineLimit(3)
-                                        Text(paper.id + (paper.tags.isEmpty ? "" : " · " + paper.tags.joined(separator: ", ")))
+                    List {
+                        ForEach(visible) { paper in
+                            Button { selected = paper.id } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(paper.title).font(DeskTypography.controlLabel).lineLimit(3)
+                                    if !paper.tags.isEmpty {
+                                        Text(paper.tags.joined(separator: " · "))
                                             .font(DeskTypography.small).foregroundStyle(DeskStyle.muted).lineLimit(2)
-                                    }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                                        .background { if selected == paper.id { DeskMetalPlate() } }
-                                }.buttonStyle(.plain)
-                            }
-                            if visible.isEmpty { Text(papers.isEmpty ? "Add a paper to this workspace." : "No matching papers.").font(.caption).foregroundStyle(DeskStyle.muted).padding(12) }
+                                    }
+                                }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(selected == paper.id ? DeskStyle.highlight.opacity(0.16) : Color.white.opacity(0.025), in: RoundedRectangle(cornerRadius: DeskRadius.control))
+                                    .overlay { RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(selected == paper.id ? DeskStyle.highlight.opacity(0.35) : DeskStyle.edge.opacity(0.5), lineWidth: 0.5) }
+                                    .contentShape(RoundedRectangle(cornerRadius: DeskRadius.control))
+                            }.buttonStyle(.plain)
+                                .listRowInsets(EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) { removePaper(paper.id) } label: {
+                                        Label("Remove paper", systemImage: "minus")
+                                    }.tint(.red).labelStyle(.iconOnly)
+                                }
+                                .accessibilityAction(named: Text("Remove paper")) { removePaper(paper.id) }
+                        }
+                    }
+                    .listStyle(.plain).scrollContentBackground(.hidden)
+                    .onDeleteCommand { if let selected { removePaper(selected) } }
+                    .overlay {
+                        if visible.isEmpty {
+                            Text(papers.isEmpty ? "Add a paper to this workspace." : "No matching papers.")
+                                .font(.caption).foregroundStyle(DeskStyle.muted).padding(12)
                         }
                     }
                 }.padding(16).frame(minWidth: 220, idealWidth: 260, maxWidth: 300)
                 if let paper = papers.first(where: { $0.id == selected }) {
-                    PaperDetail(paper: paper, project: project, model: model, library: library,
-                                showAgent: showAgent, showTerminal: showTerminal).id(paper.id)
+                    PaperDetail(paper: paper, project: project, library: library).id(paper.id)
                 } else {
                     Text("Select a paper").foregroundStyle(DeskStyle.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }.background(DeskStyle.background)
+    }
+    private func removePaper(_ id: String) {
+        if library.remove(id, project: project.id), selected == id { selected = nil }
     }
     private func add() {
         let value = input
@@ -250,61 +267,64 @@ struct PapersPane: View {
 private struct PaperDetail: View {
     let paper: ResearchPaper
     let project: Project
-    @ObservedObject var model: DeskModel
     @ObservedObject var library: PaperLibrary
-    let showAgent: () -> Void
-    let showTerminal: () -> Void
     @State private var tags = ""
-    @State private var showPDF = false
     @State private var copied = false
-    @State private var remove = false
+    @State private var showTags = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { readingActions; sharingActions }.fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading, spacing: 8) { HStack(spacing: 6) { readingActions }; HStack(spacing: 6) { sharingActions } }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(DeskStyle.surface)
             HStack(spacing: 8) {
-                TextField("Tags, separated by commas", text: $tags).textFieldStyle(DeskFieldStyle())
-                    .onSubmit { saveTags() }
-                Button("Save tags") { saveTags() }
+                Spacer(minLength: 0)
+                Button { NSWorkspace.shared.open(paper.url) } label: {
+                    Image(systemName: "arrow.up.right.square")
+                }.help(paper.sourceURL == nil ? "Open on arXiv" : "Open paper link")
+                    .accessibilityLabel(paper.sourceURL == nil ? "Open on arXiv" : "Open paper link")
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(paper.bibtex, forType: .string)
+                    copied = true
+                } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
+                    .help(copied ? "BibTeX copied" : "Copy BibTeX").accessibilityLabel("Copy BibTeX")
+                Button {
+                    tags = paper.tags.joined(separator: ", ")
+                    showTags.toggle()
+                } label: { Image(systemName: showTags ? "tag.fill" : "tag") }
+                    .help("Edit tags").accessibilityLabel("Edit tags")
+                    .popover(isPresented: $showTags, arrowEdge: .bottom) { tagEditor }
+            }.buttonStyle(DeskButtonStyle(compact: true))
+                .padding(.horizontal, 16).padding(.vertical, 10).background(DeskStyle.surface)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(paper.title).font(DeskTypography.detailTitle)
+                    Text(paper.authors.joined(separator: ", ")).font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
+                    Text(paper.abstract).font(DeskTypography.body).lineSpacing(5)
+                    Divider()
+                    Text(paper.bibtex).font(DeskTypography.codeSmall)
+                }.textSelection(.enabled).padding(24).frame(maxWidth: 850, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+            .task(id: copied) {
+                guard copied else { return }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                copied = false
+            }
+    }
+    private var tagEditor: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Tags").font(DeskTypography.sectionTitle)
+            TextField("Tags, separated by commas", text: $tags).textFieldStyle(DeskFieldStyle())
+                .onSubmit { saveTags(); if library.error.isEmpty { showTags = false } }
+            HStack {
                 DeskChoiceMenu(title: "Add tag", choices: ["baseline", "related work", "method", "dataset", "to read"]) { tag in
                     tags = PaperLibrary.tags(tags + "," + tag).joined(separator: ", ")
-                    saveTags()
                 }.fixedSize()
-            }.padding(.horizontal, 16).padding(.vertical, 12)
-            Divider()
-            if showPDF {
-                RemotePDFPane(url: paper.pdfURL).id(paper.pdfURL)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(paper.title).font(DeskTypography.detailTitle)
-                        Text(paper.authors.joined(separator: ", ")).font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
-                        Text(paper.sourceURL == nil ? "arXiv:\(paper.id) · \(paper.year) · \(paper.category)" : paper.url.absoluteString).font(.caption).foregroundStyle(DeskStyle.muted)
-                        Text(paper.abstract).font(DeskTypography.body).lineSpacing(5)
-                        Divider()
-                        Text(paper.bibtex).font(DeskTypography.codeSmall)
-                    }.textSelection(.enabled).padding(24).frame(maxWidth: 850, alignment: .leading)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                Spacer()
+                Button("Save") { saveTags(); if library.error.isEmpty { showTags = false } }
+                    .buttonStyle(DeskButtonStyle(compact: true))
             }
-        }.frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
-            .onAppear { tags = paper.tags.joined(separator: ", ") }
-            .confirmationDialog("Remove this paper from the collection?", isPresented: $remove) {
-                Button("Remove paper", role: .destructive) { library.remove(paper.id, project: project.id) }
-            }
-    }
-    @ViewBuilder private var readingActions: some View {
-        if paper.sourceURL == nil || paper.url.pathExtension.lowercased() == "pdf" {
-            Button(showPDF ? "Details" : "Read PDF") { showPDF.toggle() }
-        }
-        Button(paper.sourceURL == nil ? "arXiv ↗" : "Open link ↗") { NSWorkspace.shared.open(paper.url) }
-    }
-    @ViewBuilder private var sharingActions: some View {
-        Button(copied ? "Copied" : "Copy BibTeX") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(paper.bibtex, forType: .string); copied = true }
-        ConsolePasteMenu(text: paper.url.absoluteString, project: project, model: model, showAgent: showAgent, showTerminal: showTerminal)
-        Menu { Button("Remove paper", role: .destructive) { remove = true } } label: { Image(systemName: "ellipsis").font(.system(size: 13)).frame(width: 30, height: 30).contentShape(Rectangle()) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Paper options")
+        }.padding(16).frame(width: 300).background(DeskStyle.surface)
     }
     private func saveTags() { library.updateTags(tags, paper: paper.id, project: project.id) }
 }

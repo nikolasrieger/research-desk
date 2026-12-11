@@ -159,13 +159,22 @@ private struct DeskProjectRowStyle: ViewModifier {
     let project: Project
     @ObservedObject private var store = BriefAgentStore.shared
     @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func body(content: Content) -> some View {
-        content.foregroundStyle(DeskStyle.accent)
+        content.foregroundStyle(selected ? Color.white.opacity(0.94) : DeskStyle.accent)
             .background {
                 RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
-                    .fill(store.hasFreshReply(for: project) ? Color.blue.opacity(selected ? 0.24 : hovered ? 0.20 : 0.16) : Color.white.opacity(selected ? 0.115 : hovered ? 0.045 : 0))
+                    .fill(store.hasFreshReply(for: project) ? Color.blue.opacity(selected ? 0.24 : hovered ? 0.20 : 0.16) : selected ? DeskStyle.highlight.opacity(0.15) : Color.white.opacity(hovered ? 0.045 : 0))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
+                            .strokeBorder(Color.white.opacity(selected ? 0.095 : hovered ? 0.045 : 0), lineWidth: 0.5)
+                    }
+            }
+            .overlay(alignment: .leading) {
+                if selected { Capsule().fill(DeskStyle.highlight.opacity(0.9)).frame(width: 2, height: 17).padding(.leading, 1) }
             }
             .onHover { hovered = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
     }
 }
 
@@ -1055,8 +1064,10 @@ enum Command {
 
 @main struct ResearchDeskApp: App {
     @StateObject private var model = DeskModel()
+    @StateObject private var sidebarSizing = SidebarSizing()
     @StateObject private var statistics = StatisticsStore.shared
     @State private var showUsage = false
+    @State private var showSettings = false
     @State private var showSharedSkills = false
     @State private var showArchived = false
     @State private var movingWorkspace: Project?
@@ -1065,57 +1076,71 @@ enum Command {
     @AppStorage("sidebarHidden", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var sidebarHidden = false
     var body: some Scene {
         WindowGroup(" ") {
-            HSplitView {
+            HStack(spacing: 0) {
                 if !sidebarHidden {
                 VStack(spacing: 0) {
                     HStack {
                         AppSwitcherMenu {
                             HStack(spacing: 10) {
-                                DeskMark(size: 23)
-                                Text("Research Desk").font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                                DeskMark(size: 20).padding(7)
+                                    .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+                                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5) }
+                                Text("Research Desk").font(.system(size: 13, weight: .semibold)).tracking(-0.25).lineLimit(1)
                             }.foregroundStyle(DeskStyle.accent).fixedSize().contentShape(Rectangle())
                         }
                         Spacer()
                         DeskSidebarToggle()
                     }.foregroundStyle(DeskStyle.muted)
-                        .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 26)
-                    Button { model.statisticsSelected = false; model.ideasSelected = true } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "square.and.pencil").font(.system(size: 15))
-                            Text("Research ideas").font(DeskTypography.label)
-                            Spacer(minLength: 0)
-                        }.padding(.horizontal, 13).frame(height: 42)
-                    }.buttonStyle(DeskSidebarRowStyle(selected: model.ideasSelected && !model.statisticsSelected))
-                        .background(DeskStyle.highlight.opacity(0.09), in: RoundedRectangle(cornerRadius: DeskRadius.card))
-                        .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.highlight.opacity(0.18)) }
-                        .padding(.horizontal, 12).padding(.bottom, 22)
-                    Button { model.statisticsSelected = true } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "chart.bar.xaxis").font(.system(size: 15))
-                            Text("Statistics").font(DeskTypography.label)
-                            Spacer(minLength: 0)
-                        }.padding(.horizontal, 13).frame(height: 42)
-                    }.buttonStyle(DeskSidebarRowStyle(selected: model.statisticsSelected))
-                        .padding(.horizontal, 12).padding(.bottom, 18)
+                        .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 24)
+                    VStack(spacing: 5) {
+                        Button { model.statisticsSelected = false; model.ideasSelected = true } label: {
+                            DeskNavigationLabel(title: "Research ideas", symbol: "square.and.pencil", selected: model.ideasSelected && !model.statisticsSelected)
+                        }.buttonStyle(DeskNavigationStyle(selected: model.ideasSelected && !model.statisticsSelected))
+                        Button { model.statisticsSelected = true } label: {
+                            DeskNavigationLabel(title: "Statistics", symbol: "chart.bar.xaxis", selected: model.statisticsSelected)
+                        }.buttonStyle(DeskNavigationStyle(selected: model.statisticsSelected))
+                        Button { showSettings.toggle() } label: {
+                            DeskNavigationLabel(title: "Settings", symbol: "slider.horizontal.3", selected: showSettings)
+                        }
+                        .buttonStyle(DeskNavigationStyle(selected: showSettings))
+                        .accessibilityLabel("Settings")
+                        .popover(isPresented: $showSettings, arrowEdge: .trailing) {
+                            DeskSettingsPopover(petVisible: $petVisible,
+                                showSkills: { showSettings = false; showSharedSkills = true },
+                                showUsage: { showSettings = false; showUsage = true },
+                                showArchived: { showSettings = false; showArchived = true })
+                        }
+                    }.padding(.horizontal, 12).padding(.bottom, 26)
+                        .sheet(isPresented: $showUsage) { ClaudeUsagePane() }
+                        .sheet(isPresented: $showArchived) { ArchivedWorkspacesPane(model: model) }
                     HStack(spacing: 7) {
-                        Text("Workspaces").font(DeskTypography.controlLabel)
+                        Text("WORKSPACES").font(.system(size: 9, weight: .semibold)).tracking(1.1)
                         Text("\(model.activeProjects.count)")
                             .font(.system(size: 10, weight: .medium, design: .rounded))
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Color.white.opacity(0.055), in: Capsule())
                         Spacer()
+                        Menu {
+                            Button("Open local folder…", systemImage: "folder.badge.plus") { model.addLocal() }
+                            Button("New SSH connection…", systemImage: "network") { model.prepareRemote() }
+                        } label: {
+                            Image(systemName: "plus").font(.system(size: 11, weight: .medium)).frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .help("Add workspace").accessibilityLabel("Add workspace")
                     }.foregroundStyle(DeskStyle.muted.opacity(0.85))
-                        .padding(.horizontal, 24).padding(.bottom, 12)
+                        .padding(.leading, 23).padding(.trailing, 17).padding(.bottom, 8)
                     ScrollView {
                         LazyVStack(spacing: 5) {
                         ForEach(model.activeProjects) { project in
                                 HStack(spacing: 11) {
                                     Image(systemName: project.isRemote ? "network" : "folder.fill")
-                                        .font(DeskTypography.body)
-                                        .foregroundStyle(model.selected == project.id && !model.ideasSelected && !model.statisticsSelected ? DeskStyle.accent : DeskStyle.muted)
-                                        .frame(width: 19)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(model.selected == project.id && !model.ideasSelected && !model.statisticsSelected ? Color(red: 0.60, green: 0.79, blue: 0.97) : DeskStyle.muted)
+                                        .frame(width: 28, height: 28)
+                                        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(project.name).font(.system(size: 13, weight: model.selected == project.id && !model.ideasSelected && !model.statisticsSelected ? .medium : .regular)).lineLimit(1)
+                                        Text(project.name).font(.system(size: 12.5, weight: model.selected == project.id && !model.ideasSelected && !model.statisticsSelected ? .medium : .regular)).lineLimit(1)
                                         if project.isRemote {
                                             Text(project.host).font(DeskTypography.small).foregroundStyle(DeskStyle.muted).lineLimit(1)
                                         }
@@ -1123,8 +1148,8 @@ enum Command {
                                     Spacer(minLength: 2)
                                     BriefSidebarActivity(project: project, legacyRunning: model.sessions[project.id]?.ended == false)
                                 }
-                                .padding(.horizontal, 12).padding(.vertical, 9)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10).padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .contentShape(RoundedRectangle(cornerRadius: DeskRadius.control))
                             .modifier(DeskProjectRowStyle(selected: model.selected == project.id && !model.ideasSelected && !model.statisticsSelected, project: project))
                             .overlay {
@@ -1149,46 +1174,21 @@ enum Command {
                     }
                     .frame(minHeight: 0, maxHeight: .infinity)
                     .clipped()
-                    if petVisible { DeskPetActivityView(pet: DeskPet.teacupHedgehog, model: model).layoutPriority(1) }
+                    if petVisible {
+                        DeskPetActivityView(pet: DeskPet.teacupHedgehog, model: model)
+                            .padding(.bottom, 28).layoutPriority(1)
+                    }
                     if !model.storageError.isEmpty {
                         DeskErrorBanner(message: model.storageError, title: "Could not save workspace")
                             .padding(.horizontal, 10).padding(.bottom, 8)
                     }
-                    HStack {
-                        Menu {
-                            Button("Skills", systemImage: "sparkle") { showSharedSkills = true }
-                            Button("Usage", systemImage: "chart.bar") { showUsage = true }
-                            Button("Archived workspaces", systemImage: "archivebox") { showArchived = true }
-                            Toggle("Show desk pet", isOn: $petVisible)
-                            Divider()
-                            Button("Open local folder…", systemImage: "folder.badge.plus") { model.addLocal() }
-                            Button("New SSH connection…", systemImage: "network") { model.prepareRemote() }
-                        } label: {
-                            HStack(spacing: 9) {
-                                Image(systemName: "gearshape").font(.system(size: 17, weight: .medium))
-                                Text("Settings").font(DeskTypography.sectionTitle)
-                                Spacer()
-                                Image(systemName: "ellipsis").font(DeskTypography.control)
-                            }
-                            .foregroundStyle(DeskStyle.muted)
-                            .padding(.horizontal, 14).frame(height: 46)
-                            .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: DeskRadius.card))
-                            .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
-                        }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(DeskStyle.muted)
-                        .foregroundStyle(DeskStyle.muted).help("Settings & connections")
-                        Spacer()
-                    }.padding(.horizontal, 18).padding(.vertical, 12)
-                    .sheet(isPresented: $showUsage) { ClaudeUsagePane() }
-                    .sheet(isPresented: $showArchived) { ArchivedWorkspacesPane(model: model) }
                 }
-                .background { DeskVibrancy().overlay(DeskStyle.sidebar.opacity(0.72)) }
+                .background { DeskSidebarBackdrop() }
                 .overlay(alignment: .trailing) {
-                    LinearGradient(colors: [.clear, Color.black.opacity(0.12)], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: 8).allowsHitTesting(false)
                     Rectangle().fill(Color.white.opacity(0.035)).frame(width: 1).allowsHitTesting(false)
                 }
-                .frame(width: 208).frame(maxHeight: .infinity)
+                .frame(width: sidebarSizing.width).frame(maxHeight: .infinity)
+                DeskSidebarResizeHandle(sizing: sidebarSizing)
                 }
                 Group {
                 if model.statisticsSelected {
@@ -1223,6 +1223,7 @@ enum Command {
             .preferredColorScheme(.dark)
             .tint(DeskStyle.highlight)
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                sidebarSizing.save()
                 statistics.finish()
                 model.shutdown()
             }
@@ -1230,7 +1231,8 @@ enum Command {
                 statistics.start()
                 statistics.select(model.statisticsProject)
             }
-            .onDisappear { model.flushNotes(); statistics.select(nil) }
+            .onDisappear { sidebarSizing.save(); model.flushNotes(); statistics.select(nil) }
+            .onChange(of: sidebarHidden) { _, hidden in if hidden { sidebarSizing.save() } }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in model.flushNotes() }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
                 model.flushNotes()
@@ -1334,7 +1336,7 @@ struct ProjectDetail: View {
                 case 0: agent
                 case 1: agent
                 case 2: machineTerminal
-                case 4: PapersPane(project: project, model: model, library: model.papers, showAgent: { model.projectTabs[project.id] = 1 }, showTerminal: { model.projectTabs[project.id] = 2 })
+                case 4: PapersPane(project: project, library: model.papers)
                 case 5: ArtifactsPane(session: model.sessions[project.id], project: project).id(model.sessions[project.id].map(ObjectIdentifier.init))
                 case 6: OvernightSessionsPane(project: project)
                 case 7: WorkspaceBrowser(project: project)
@@ -1536,7 +1538,7 @@ struct ProjectDetail: View {
     }
 
     private var notesPane: some View {
-        NotesPane(project: project, model: model, showAgent: { model.projectTabs[project.id] = 1 }, showTerminal: { model.projectTabs[project.id] = 2 })
+        NotesPane(project: project, model: model)
     }
 
     private func launcher(_ name: String, symbol: String) -> some View {

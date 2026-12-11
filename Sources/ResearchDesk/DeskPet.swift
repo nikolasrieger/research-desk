@@ -122,18 +122,21 @@ private struct DeskPetStage: View, @MainActor Animatable {
     }
 
     var body: some View {
-        // Natural dwell-and-stroll patrol: stroll -> pause -> turn -> stroll
         let patrol = Self.patrolState(time: time)
         let xOffset = walkBlend * patrol.position * travel
         let activeWalk = walkBlend * patrol.speed
-        // The artwork faces left. `mirror` is 0 for the native pose and 1 when fully
-        // turned to the right; it eases through the turn instead of flipping the sprite.
         let mirror = walkBlend * (patrol.facing + 1) / 2
-        let facingScaleX = CGFloat(cos(Double(mirror) * .pi))
-        let turnAmount = CGFloat(sin(Double(mirror) * .pi))
-        let turnWeight = turnAmount * turnAmount
-        // Keep the feet planted while the body pivots, with a small weight shift.
-        let turnShuffle = CGFloat(sin(Double(mirror) * .pi * 2)) * turnWeight * 3
+        let facingScaleX = 1 - 2 * mirror
+        let turn = patrol.turn ?? 0
+        let turnWeight = walkBlend * CGFloat(sin(turn * .pi))
+        let turnShuffle = walkBlend * CGFloat(sin(turn * .pi * 2)) * 1.8
+        let backStep = min(1, max(0, (turn - 0.08) / 0.38))
+        let frontStep = min(1, max(0, (turn - 0.50) / 0.38))
+        let backLift = walkBlend * CGFloat(sin(backStep * .pi)) * 2.5
+        let frontLift = walkBlend * CGFloat(sin(frontStep * .pi)) * 2.5
+        let turnFrom = patrol.turnFrom
+        let backFacing = patrol.turn == nil ? facingScaleX : 1 - 2 * walkBlend * (turnFrom * (1 - Self.smoothstep(backStep)) + (1 - turnFrom) * Self.smoothstep(backStep))
+        let frontFacing = patrol.turn == nil ? facingScaleX : 1 - 2 * walkBlend * (turnFrom * (1 - Self.smoothstep(frontStep)) + (1 - turnFrom) * Self.smoothstep(frontStep))
 
         // Organic click reaction: anticipation dip -> spring arc -> cushioned landing
         let react = Self.reactionState(elapsed: reactionElapsed, reduceMotion: reduceMotion)
@@ -153,9 +156,9 @@ private struct DeskPetStage: View, @MainActor Animatable {
         let isReacting = reactionElapsed != nil && (reactionElapsed ?? 0) < 1.4
         let sip = (reduceMotion || isReacting) ? 0 : Self.sipProgress(time: time) * (1 - walkBlend)
 
-        let totalLift = react.lift + walkBob + turnWeight * 1.5
-        let scaleX = 1.0 - breath * 0.4 + react.squashX + turnWeight * 0.025
-        let scaleY = 1.0 + breath + react.squashY - sip * 0.015 - turnWeight * 0.025
+        let totalLift = react.lift + walkBob - turnWeight * 0.65
+        let scaleX = 1.0 - breath * 0.4 + react.squashX + turnWeight * 0.018
+        let scaleY = 1.0 + breath + react.squashY - sip * 0.015 - turnWeight * 0.018
 
         // Alternating gait offsets for articulated matte-clay feet
         let f1X = activeWalk * CGFloat(cos(stridePhase)) * 6.5 * patrol.facing
@@ -186,32 +189,27 @@ private struct DeskPetStage: View, @MainActor Animatable {
                     let cx = size.width / 2
                     drawFoot(
                         in: &context,
-                        center: CGPoint(x: cx - 10 * facingScaleX + f2X - turnShuffle, y: 92 - react.lift + f2Y - max(0, turnShuffle) * 0.5),
+                        center: CGPoint(x: cx - 10 * backFacing + f2X, y: 92 - react.lift + f2Y - backLift),
                         facing: facingScaleX
                     )
                 }
                 .allowsHitTesting(false)
 
-                // Rotate continuously through the edge-on pose instead of swapping images.
-                // The reverse side naturally becomes the opposite-facing artwork.
-                petLayer(sip: sip)
+                ZStack {
+                    petLayer(sip: sip).opacity(1 - mirror)
+                    petLayer(sip: sip).scaleEffect(x: -1, y: 1).opacity(mirror)
+                }
                 .frame(width: 96, height: 96)
-                .rotation3DEffect(
-                    .degrees(Double(mirror) * 180),
-                    axis: (x: 0, y: 1, z: 0),
-                    anchor: .center,
-                    perspective: 0.12
-                )
                 .scaleEffect(x: scaleX, y: scaleY, anchor: .bottom)
-                .rotationEffect(.radians(Double(walkLean - sip * 0.035 * patrol.facing)), anchor: .bottom)
-                .offset(x: turnShuffle * 0.35, y: -totalLift)
+                .rotationEffect(.radians(Double(walkLean + turnShuffle * 0.009 - sip * 0.035 * patrol.facing)), anchor: .bottom)
+                .offset(x: turnShuffle, y: -totalLift)
 
                 // Front foot + rising steam + soft light twinkle + reaction heart
                 Canvas { context, size in
                     let cx = size.width / 2
                     drawFoot(
                         in: &context,
-                        center: CGPoint(x: cx + 7 * facingScaleX + f1X + turnShuffle, y: 92.5 - react.lift + f1Y - max(0, -turnShuffle) * 0.5),
+                        center: CGPoint(x: cx + 7 * frontFacing + f1X, y: 92.5 - react.lift + f1Y - frontLift),
                         facing: facingScaleX
                     )
 
@@ -269,27 +267,22 @@ private struct DeskPetStage: View, @MainActor Animatable {
         }
     }
 
-    private static func patrolState(time: TimeInterval) -> (position: CGFloat, speed: CGFloat, facing: CGFloat) {
-        let period = 11.0
-        let t = time.truncatingRemainder(dividingBy: period)
+    private static func patrolState(time: TimeInterval) -> (position: CGFloat, speed: CGFloat, facing: CGFloat, turn: Double?, turnFrom: CGFloat) {
+        let t = time.truncatingRemainder(dividingBy: 9.6)
         if t < 3.4 {
             let u = t / 3.4
-            let pos = -1.0 + 2.0 * smoothstep(u)
-            let spd = CGFloat(sin(u * .pi))
-            return (pos, spd, 1.0)
-        } else if t < 5.5 {
-            let turnU = max(0, (t - 4.25) / 1.05)
-            let facing = 1.0 - 2.0 * smoothstep(turnU)
-            return (1.0, 0.0, facing)
-        } else if t < 8.9 {
-            let u = (t - 5.5) / 3.4
-            let pos = 1.0 - 2.0 * smoothstep(u)
-            let spd = CGFloat(sin(u * .pi))
-            return (pos, spd, -1.0)
+            return (-1 + 2 * smoothstep(u), CGFloat(sin(u * .pi)), 1, nil, 1)
+        } else if t < 4.8 {
+            let u = min(1, max(0, (t - 3.68) / 0.86))
+            let facing = 1 - 2 * smoothstep((u - 0.40) / 0.20)
+            return (1, 0, facing, u, 1)
+        } else if t < 8.2 {
+            let u = (t - 4.8) / 3.4
+            return (1 - 2 * smoothstep(u), CGFloat(sin(u * .pi)), -1, nil, 0)
         } else {
-            let turnU = max(0, (t - 9.75) / 1.05)
-            let facing = -1.0 + 2.0 * smoothstep(turnU)
-            return (-1.0, 0.0, facing)
+            let u = min(1, max(0, (t - 8.48) / 0.86))
+            let facing = -1 + 2 * smoothstep((u - 0.40) / 0.20)
+            return (-1, 0, facing, u, 0)
         }
     }
 

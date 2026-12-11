@@ -38,6 +38,7 @@ struct DeskSegmented<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [Option]
     var fill = true
+    var iconsOnly = false
     @Namespace private var space
 
     var body: some View {
@@ -49,10 +50,10 @@ struct DeskSegmented<Value: Hashable>: View {
                 } label: {
                     HStack(spacing: 6) {
                         if let symbol = option.symbol { Image(systemName: symbol).font(.system(size: 11, weight: .medium)) }
-                        Text(option.title).font(DeskTypography.controlLabel)
+                        if !iconsOnly || option.symbol == nil { Text(option.title).font(DeskTypography.controlLabel) }
                     }
                     .foregroundStyle(selected ? DeskStyle.accent : DeskStyle.muted)
-                    .frame(maxWidth: fill ? .infinity : nil).padding(.horizontal, 12).frame(height: 28)
+                    .frame(maxWidth: fill ? .infinity : nil).padding(.horizontal, iconsOnly ? 9 : 12).frame(height: 28)
                     .background {
                         if selected {
                             RoundedRectangle(cornerRadius: DeskRadius.control - 2, style: .continuous)
@@ -63,6 +64,7 @@ struct DeskSegmented<Value: Hashable>: View {
                     }
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                    .help(option.title).accessibilityLabel(option.title)
                     .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }

@@ -1409,9 +1409,6 @@ struct BriefAgentView: View {
                     .accessibilityLabel(inspectorVisible ? "Hide inspector" : "Show inspector")
             }.buttonStyle(DeskButtonStyle()).padding(.horizontal, 16).padding(.vertical, 8)
             Divider()
-            if model.sessions[session.project.id]?.ended == false {
-                DeskErrorBanner(message: "A terminal agent is still running in this workspace. Stop it before sending another instruction.", title: "Agent already running").padding(10)
-            }
             HSplitView {
                 VStack(spacing: 0) {
                     responseNavigation
@@ -1448,6 +1445,15 @@ struct BriefAgentView: View {
             }.padding(8)
         }
         .background(DeskStyle.background)
+        .overlay(alignment: .bottomTrailing) {
+            if !session.error.isEmpty {
+                DeskErrorToast(message: session.error, title: session.agentName + " needs attention", onDismiss: { session.dismissError() })
+                    .frame(maxWidth: 320).padding(12)
+            } else if model.sessions[session.project.id]?.ended == false {
+                DeskErrorToast(message: "A terminal agent is still running in this workspace. Stop it before sending another instruction.", title: "Agent already running")
+                    .frame(maxWidth: 320).padding(12)
+            }
+        }
         .task(id: session.id) { session.refreshChanges(); model.refreshHistory(session.project); await session.refreshModels() }
         .onChange(of: fileID) { _, _ in selected.removeAll(); anchor = nil }
         .onChange(of: session.changes.map(\.diff)) { _, _ in selected.removeAll(); anchor = nil }
@@ -1465,41 +1471,11 @@ struct BriefAgentView: View {
     }
 
     private var contextIndicator: some View {
-        let usage = session.contextUsage
-        // A missing reported window is shown against the warning threshold,
-        // rather than presenting an assumed capacity as an actual limit.
-        let capacity = max(1, usage.limit ?? usage.warningThreshold)
-        let fraction = min(1, max(0, Double(usage.tokens ?? 0) / Double(capacity)))
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(usage.tokens == nil ? (usage.compacted ? "CONTEXT · COMPACTED · AWAITING USAGE" : "CONTEXT · AWAITING USAGE") : "CONTEXT")
-                    Spacer(minLength: 4)
-                    if let tokens = usage.tokens {
-                        Text(usage.limit.map { "\(tokens.formatted()) / \($0.formatted())" } ?? "\(tokens.formatted()) tokens")
-                    }
-                }
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundStyle(usage.isLarge ? DeskStyle.highlight : DeskStyle.muted)
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(DeskStyle.raised)
-                        Rectangle().fill(usage.isLarge ? DeskStyle.highlight : DeskStyle.accent.opacity(0.6))
-                            .frame(width: geometry.size.width * fraction)
-                    }
-                }.frame(height: 5)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(usage.label)
-            }
-            Button(session.compacting ? "Compacting…" : "Compact") { session.compactHistory() }
-                .buttonStyle(DeskButtonStyle(compact: true))
-                .disabled(!session.canCompact)
-                .help("Summarize older context in this conversation, preserving the current draft and displayed responses")
-            Button("Start a new chat", action: startNewChat)
-                .buttonStyle(DeskButtonStyle(compact: true))
-                .disabled(session.running || session.loadingHistory || session.reloading || (session.replies.isEmpty && usage.tokens == nil))
-        }.padding(.horizontal, 14).padding(.bottom, 10)
-            .help("Latest active context, including cached input and output. The bar uses the agent's reported context window when available; otherwise it measures toward the 150,000-token warning threshold. A new chat references this conversation.")
+        AgentContextBar(usage: session.contextUsage, compacting: session.compacting,
+                        canCompact: session.canCompact,
+                        canStartNew: !(session.running || session.loadingHistory || session.reloading || (session.replies.isEmpty && session.contextUsage.tokens == nil)),
+                        compact: { session.compactHistory() }, startNew: startNewChat)
+            .padding(.horizontal, 14).padding(.bottom, 10)
     }
 
     private func openFileLink(_ url: URL) -> OpenURLAction.Result {
@@ -1557,9 +1533,6 @@ struct BriefAgentView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !session.error.isEmpty {
-                DeskErrorBanner(message: session.error, title: session.agentName + " needs attention", onDismiss: { session.dismissError() })
-            }
             ForEach(session.attachments) { attachment in
                 HStack {
                     Text(attachment.label).font(.caption.monospaced()).lineLimit(1)
@@ -1702,33 +1675,12 @@ struct BriefAgentView: View {
                 JobsPane(project: session.project).id(StatisticsProject(session.project).id)
             } else if inspector == 2, let previewPath {
                 AgentFilePreview(project: session.project, path: previewPath, openLink: { openFileLink($0) }, sessionID: session.sessionID, agent: session.agent).id(previewPath)
-            } else if inspector == 0 && !session.running && session.error.isEmpty && session.permissions.isEmpty && session.codexQuestions.isEmpty && session.pastActions.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 19, weight: .light)).foregroundStyle(DeskStyle.muted)
-                        .frame(width: 42, height: 42)
-                        .background(Color.white.opacity(0.035), in: Circle())
-                    Text(session.status).font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
-                        .multilineTextAlignment(.center)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if inspector == 0 {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        HStack(alignment: .center, spacing: 10) {
-                            if session.running { ProgressView().controlSize(.small).scaleEffect(0.75) }
-                            else { Circle().fill(session.error.isEmpty ? DeskStyle.running : .orange).frame(width: 6, height: 6) }
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(!session.error.isEmpty && session.status == session.error ? "Request needs attention" : session.status)
-                                    .font(DeskTypography.controlLabel).textSelection(.enabled)
-                            }
-                            Spacer(minLength: 2)
-                            if session.running {
-                                Button { session.stop() } label: { Image(systemName: "stop.fill").font(.system(size: 9)) }
-                                    .buttonStyle(DeskButtonStyle(compact: true)).help("Stop request")
-                            }
-                        }.padding(12)
-                            .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: DeskRadius.card))
-                            .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
+                        AgentProgressHeader(status: !session.error.isEmpty && session.status == session.error ? "Request interrupted" : session.status,
+                                            running: session.running, needsAttention: !session.error.isEmpty,
+                                            stop: { session.stop() })
                         ForEach($session.codexQuestions) { $question in
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(question.prompt).font(DeskTypography.controlLabel)

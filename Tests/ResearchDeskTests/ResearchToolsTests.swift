@@ -32,11 +32,14 @@ final class ResearchToolsTests: XCTestCase {
             let restored = PaperLibrary(file: file)
             XCTAssertEqual(restored.collections[first]?.first?.tags, ["baseline", "related work"])
             XCTAssertEqual(restored.collections[second]?.first?.tags, [])
-            restored.remove(paper.id, project: first)
+            XCTAssertTrue(restored.remove(paper.id, project: first))
             XCTAssertEqual(PaperLibrary(file: file).collections[first]?.count, 0)
+            XCTAssertEqual(PaperLibrary(file: file).collections[second]?.map(\.id), [paper.id])
             let damaged = Data("broken".utf8)
             try damaged.write(to: file)
-            XCTAssertFalse(PaperLibrary(file: file).save([:]))
+            let corrupted = PaperLibrary(file: file)
+            XCTAssertFalse(corrupted.remove(paper.id, project: first))
+            XCTAssertFalse(corrupted.save([:]))
             XCTAssertEqual(try Data(contentsOf: file), damaged)
         }
     }

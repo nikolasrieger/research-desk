@@ -132,14 +132,10 @@ struct NoteImageDetail: View {
 struct NotesPane: View {
     let project: Project
     @ObservedObject var model: DeskModel
-    let showAgent: () -> Void
-    let showTerminal: () -> Void
     @ObservedObject private var note: ProjectNote
-    init(project: Project, model: DeskModel, showAgent: @escaping () -> Void, showTerminal: @escaping () -> Void) {
+    init(project: Project, model: DeskModel) {
         self.project = project
         self.model = model
-        self.showAgent = showAgent
-        self.showTerminal = showTerminal
         self.note = model.note(for: project)
     }
     @State private var preview = false
@@ -155,22 +151,23 @@ struct NotesPane: View {
     @FocusState private var searchFocused: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ScrollView(.horizontal) {
-              HStack {
-                Text("Project notes").font(DeskTypography.sectionTitle)
-                Spacer()
-                Button("Edit") { preview = false }.buttonStyle(DeskButtonStyle(prominent: !preview, compact: true))
-                Button("Preview") { preview = true }.buttonStyle(DeskButtonStyle(prominent: preview, compact: true))
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
+                DeskSegmented(selection: $preview, options: [
+                    .init(value: false, title: "Edit", symbol: "square.and.pencil"),
+                    .init(value: true, title: "Preview", symbol: "eye")
+                ], fill: false, iconsOnly: true)
+                .accessibilityLabel("Notes mode")
                 Button { openFind(replace: false) } label: { Image(systemName: "magnifyingglass") }
                     .keyboardShortcut("f", modifiers: .command)
                     .buttonStyle(DeskButtonStyle(compact: true)).help("Find in notes (⌘F)")
                 Button("Replace") { openFind(replace: true) }
                     .keyboardShortcut("f", modifiers: [.command, .option])
                     .hidden().frame(width: 0, height: 0)
-                Button("Add image", systemImage: "photo.badge.plus") { chooseImage = true }.buttonStyle(DeskButtonStyle(compact: true))
-                ConsolePasteMenu(text: note.text, project: project, model: model, showAgent: showAgent, showTerminal: showTerminal)
-              }
-            }.scrollIndicators(.hidden)
+                Button("Add image", systemImage: "photo.badge.plus") { chooseImage = true }
+                    .labelStyle(.iconOnly).buttonStyle(DeskButtonStyle(compact: true))
+                    .help("Add image").accessibilityLabel("Add image")
+            }
             if showFind { findBar }
             if preview {
                 MarkdownPreview(source: note.text, rendersTables: true, linksFilePaths: true).equatable()
