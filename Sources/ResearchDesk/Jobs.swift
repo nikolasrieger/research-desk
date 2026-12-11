@@ -145,7 +145,8 @@ struct RunningJobsOverview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                Text("Running jobs").font(DeskTypography.sectionTitle).accessibilityAddTraits(.isHeader)
+                Circle().fill(runningJobs.isEmpty ? DeskStyle.muted.opacity(0.5) : DeskStyle.running.opacity(0.8)).frame(width: 5, height: 5)
+                Text("Running jobs").font(.system(size: 13, weight: .semibold)).foregroundStyle(DeskStyle.accent).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button {
                     Task { await model.refresh(hosts: hosts, token: token, force: true) }
@@ -164,8 +165,7 @@ struct RunningJobsOverview: View {
             if !model.error.isEmpty { DeskErrorBanner(message: model.error, title: "Jobs", onDismiss: { model.error = "" }) }
             runningJobList
         }
-        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
+        .statisticsPanel()
         .sheet(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
             if let selection {
                 detail(selection.job, host: selection.host)
