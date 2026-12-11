@@ -46,12 +46,15 @@ enum CodexHistory {
 codex_root = os.environ.get('CODEX_HOME', os.path.expanduser('~/.codex'))
 for path in glob.glob(os.path.join(codex_root, 'sessions', '*', '*', '*', '*.jsonl')):
     try:
-        with open(path, 'rb') as f: head = f.read(65536).decode('utf-8', 'replace').splitlines()
-        meta = json.loads(head[0]).get('payload', {})
+        with open(path, 'rb') as f:
+            meta = json.loads(f.readline()).get('payload', {})
+            head = f.read(262144).decode('utf-8', 'replace').splitlines()
+        source = meta.get('source')
+        if meta.get('thread_source') == 'guardian_review' or (isinstance(source, dict) and isinstance(source.get('subagent'), dict) and source['subagent'].get('other') == 'guardian'): continue
         sid = meta.get('id'); cwd = meta.get('cwd')
         if not sid or not cwd: continue
         title = None
-        for line in head[1:]:
+        for line in head:
             try: event = json.loads(line)
             except ValueError: continue
             payload = event.get('payload', {})

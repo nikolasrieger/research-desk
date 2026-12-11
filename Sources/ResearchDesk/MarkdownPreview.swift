@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 private struct MarkdownBlock: Identifiable {
-    enum Kind { case heading(Int), paragraph, bullet, quote, code, math, rule, table([[String]]), image(String) }
+    enum Kind { case heading(Int), paragraph, bullet, quote, code, math, rule, table([[String]], [CGFloat]), image(String) }
     let id: Int
     let kind: Kind
     let text: String
@@ -13,9 +13,13 @@ private final class MarkdownRenderCache: @unchecked Sendable {
         let value: [MarkdownBlock]
         init(_ value: [MarkdownBlock]) { self.value = value }
     }
+    final class Inline: NSObject {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
     static let shared = MarkdownRenderCache()
     let blocks = NSCache<NSString, Blocks>()
-    let inline = NSCache<NSString, NSAttributedString>()
+    let inline = NSCache<NSString, Inline>()
     init() { blocks.totalCostLimit = 8_000_000; inline.totalCostLimit = 8_000_000 }
 }
 
@@ -52,7 +56,7 @@ struct MarkdownPreview: View, Equatable {
             }
             if rendersTables, !inCode, let table = MarkdownTableParser.parse(lines, at: position) {
                 flushParagraph()
-                append(.table(table.rows), "")
+                append(.table(table.rows, MarkdownTableLayout.columnWidths(table.rows)), "")
                 position += table.consumed
                 continue
             }
@@ -132,8 +136,7 @@ struct MarkdownPreview: View, Equatable {
                         MarkdownFormulaView(source: block.text)
                     case .code:
                         MarkdownCodeBlock(text: block.text, scrollsHorizontally: rendersTables)
-                    case .table(let rows):
-                        let widths = MarkdownTableLayout.columnWidths(rows)
+                    case .table(let rows, let widths):
                         MarkdownOverflowScroll {
                             Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                                 ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
@@ -178,10 +181,10 @@ struct MarkdownPreview: View, Equatable {
     private func inline(_ source: String) -> Text {
         let key = ((linksFilePaths ? "links:" : "plain:") + source) as NSString
         if let value = MarkdownRenderCache.shared.inline.object(forKey: key) {
-            return Text(AttributedString(value))
+            return Text(value.value)
         }
         if let value = try? AttributedString(markdown: linksFilePaths ? AgentFileLink.linkCodePaths(source) : source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-            MarkdownRenderCache.shared.inline.setObject(NSAttributedString(value), forKey: key, cost: source.utf8.count * 4)
+            MarkdownRenderCache.shared.inline.setObject(.init(value), forKey: key, cost: source.utf8.count * 4)
             return Text(value)
         }
         return Text(source)
@@ -281,12 +284,14 @@ enum MarkdownTableLayout {
         source.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
     }
     static func columnWidths(_ rows: [[String]]) -> [CGFloat] {
+        RenderWorkCache.shared.tableWidths(rows) {
         let count = rows.map(\.count).max() ?? 0
         return (0..<count).map { column in
             let widest = rows.filter { $0.indices.contains(column) }.flatMap {
                 cellText($0[column]).components(separatedBy: .newlines)
             }.map { ($0 as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)]).width }.max() ?? 0
             return min(260, max(90, ceil(widest)))
+        }
         }
     }
 }
@@ -355,8 +360,8 @@ private struct MarkdownCodeBlock: View {
                     .padding(.horizontal, 15).padding(.bottom, 15)
             }
         }
-        .background(scrollsHorizontally ? DeskStyle.surface : DeskStyle.background, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DeskStyle.edge, lineWidth: 0.5))
+        .background(scrollsHorizontally ? DeskStyle.surface : DeskStyle.background, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+        .overlay(RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(DeskStyle.edge, lineWidth: 0.5))
         .task(id: copied) {
             guard copied else { return }
             do { try await Task.sleep(for: .seconds(2)) } catch { return }

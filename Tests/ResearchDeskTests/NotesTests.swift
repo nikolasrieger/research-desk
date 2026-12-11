@@ -3,6 +3,24 @@ import AppKit
 @testable import ResearchDesk
 
 final class NotesTests: XCTestCase {
+    @MainActor
+    func testPendingNotesFlushLatestEditsAcrossProjects() throws {
+        let domain = "ResearchDesk.NotesTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let model = DeskModel(defaults: defaults, loadWorkspace: false)
+        let first = Project(name: "First", path: "/tmp/first")
+        let second = Project(name: "Second", path: "/tmp/second")
+        model.setNote("draft", for: first)
+        model.setNote("latest", for: first)
+        model.setNote("other project", for: second)
+        XCTAssertNil(defaults.data(forKey: "projectNotes"))
+        model.flushNotes()
+        let data = try XCTUnwrap(defaults.data(forKey: "projectNotes"))
+        let saved = try JSONDecoder().decode([UUID: String].self, from: data)
+        XCTAssertEqual(saved, [first.id: "latest", second.id: "other project"])
+    }
+
     func testImportedImageSurvivesSourceRemovalAndMarkdownRoundTrips() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

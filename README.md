@@ -14,6 +14,8 @@ Requires **macOS 14+** and the Swift toolchain. Install agent CLIs separately; S
 swift run --disable-sandbox
 ```
 
-Add a local folder or SSH workspace to begin. The optional PaperDaily workspace can point to your [paper-app](../paper-app) checkout via **Choose repo…**.
+Add a local folder or SSH workspace to begin.
+
+For an SSH host that asks for a password or MFA, choose **SSH login…** when adding the workspace, or **SSH login** in an existing remote workspace. Complete the prompts in the terminal; Research Desk reuses the authenticated SSH connection for remote operations. If the connection expires, log in again. The host must already be trusted in your SSH known-hosts file; connect once with your normal terminal to verify a new host key.
 
 [Usage and packaging](docs/usage.md) · [Vendored SwiftTerm license](Vendor/SwiftTerm/LICENSE)

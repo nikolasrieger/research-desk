@@ -26,7 +26,7 @@ struct ProjectFolderPicker: View {
                 Image(systemName: "folder.badge.plus")
                     .font(.system(size: 19)).foregroundStyle(DeskStyle.highlight)
                     .frame(width: 38, height: 38)
-                    .background(DeskStyle.highlight.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                    .background(DeskStyle.highlight.opacity(0.12), in: RoundedRectangle(cornerRadius: DeskRadius.card))
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Choose project folder").font(DeskTypography.detailTitle)
                     Text(local ? "This Mac" : host).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
@@ -45,8 +45,8 @@ struct ProjectFolderPicker: View {
                     .disabled(path.isEmpty || path == "/" || busy)
                 Button { browse("~") } label: { Image(systemName: "house") }
                     .buttonStyle(DeskButtonStyle()).help("Home folder").accessibilityLabel("Home folder").disabled(busy)
-                TextField("Folder path", text: $address).textFieldStyle(DeskFieldStyle()).onSubmit { browse(address) }
-                Button("Go") { browse(address) }.disabled(busy || address.isEmpty)
+                TextField("Paste a folder path…", text: $address).textFieldStyle(DeskFieldStyle()).onSubmit { browse(address) }
+                Button("Go") { browse(address) }.buttonStyle(DeskButtonStyle()).disabled(busy || address.isEmpty)
             }
             TextField("Filter folders", text: $filter).textFieldStyle(DeskFieldStyle())
             if !error.isEmpty { DeskErrorBanner(message: error, title: "Folder browser", onDismiss: { error = "" }) }
@@ -70,9 +70,9 @@ struct ProjectFolderPicker: View {
                             .frame(maxWidth: .infinity).padding(28)
                     }
                 }.padding(6)
-            }.background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 10))
+            }.background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
             HStack {
-                if local { Button("Browse in Finder…", action: nativePicker).disabled(busy) }
+                if local { Button("Choose multiple folders…", action: nativePicker).disabled(busy) }
                 Spacer()
                 Button("Cancel") { dismiss() }.disabled(busy)
                 Button(local ? "Add this folder" : "Choose this folder") {
@@ -82,6 +82,7 @@ struct ProjectFolderPicker: View {
             }
         }
         .padding(24).frame(width: 610, height: 510).background(DeskStyle.background)
+        .foregroundStyle(DeskStyle.accent).buttonStyle(DeskButtonStyle()).preferredColorScheme(.dark)
         .interactiveDismissDisabled(busy)
         .onAppear { browse(initialPath) }
         .alert("New folder", isPresented: $newFolder) {
@@ -92,7 +93,7 @@ struct ProjectFolderPicker: View {
     }
 
     private func nativePicker() {
-        let panel = NSOpenPanel()
+        let panel = DeskOpenPanel()
         panel.directoryURL = path.isEmpty ? nil : URL(fileURLWithPath: path)
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -106,7 +107,7 @@ struct ProjectFolderPicker: View {
 
     private func browse(_ input: String) {
         guard !busy else { return }
-        let requested = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let requested = PickerLocation.path(input, relativeTo: path)
         guard requested.hasPrefix("/") || requested == "~" || requested.hasPrefix("~/") else {
             error = "Enter an absolute folder path."; return
         }

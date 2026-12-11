@@ -37,7 +37,7 @@ struct DeskErrorBanner: View {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(alignment: .center, spacing: 9) {
                         Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).accessibilityHidden(true)
-                        Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(DeskStyle.accent)
+                        Text(title).font(DeskTypography.controlLabel).foregroundStyle(DeskStyle.accent)
                         Spacer(minLength: 4)
                         Button {
                             NSPasteboard.general.clearContents()
@@ -52,7 +52,7 @@ struct DeskErrorBanner: View {
                     if text.hasDetails {
                         DisclosureGroup("Details", isExpanded: $expanded) {
                             ScrollView([.vertical, .horizontal]) {
-                                Text(text.details).font(.system(size: 11, design: .monospaced))
+                                Text(text.details).font(DeskTypography.codeSmall)
                                     .foregroundStyle(DeskStyle.accent).textSelection(.enabled)
                                     .fixedSize(horizontal: true, vertical: false)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(10)
@@ -62,8 +62,8 @@ struct DeskErrorBanner: View {
                         }.font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                     }
                 }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.orange.opacity(0.25)))
+                    .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+                    .overlay(RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(Color.orange.opacity(0.25)))
             }
         }.onChange(of: message) { _, _ in expanded = false; dismissed = false }
     }

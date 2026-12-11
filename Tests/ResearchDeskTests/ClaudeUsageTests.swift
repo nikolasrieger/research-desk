@@ -25,3 +25,13 @@ final class ClaudeUsageTests: XCTestCase {
         XCTAssertThrowsError(try ClaudeUsageReading.parse(Data("{}".utf8)))
     }
 }
+
+final class ClaudeUsageTextTests: XCTestCase {
+    func testParsesPrintedUsage() throws {
+        let text = "Current session: 6% used · resets Dec 8 at 8:40pm (America/Vancouver)\nCurrent week (all models): 23% used · resets Dec 11 at 11pm (America/Vancouver)\n"
+        let bars = try XCTUnwrap(AgentUsageReader.parseClaudeText(text, now: Date(timeIntervalSince1970: 1_796_700_000)))
+        XCTAssertEqual(bars.map(\.used), [6, 23])
+        XCTAssertNotNil(bars[0].reset); XCTAssertNotNil(bars[1].reset)
+        XCTAssertNil(AgentUsageReader.parseClaudeText("nothing"))
+    }
+}

@@ -201,10 +201,10 @@ struct OvernightSessionsPane: View {
     }
     private var windowEditor: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Session window").font(.headline)
+            Text("Session window").font(DeskTypography.sheetTitle)
             DatePicker("Start", selection: $window.start, displayedComponents: [.date, .hourAndMinute])
             DatePicker("End", selection: $window.end, displayedComponents: [.date, .hourAndMinute])
-            Text("Timezone · " + window.zone).font(.system(size: 11, weight: .medium))
+            Text("Timezone · " + window.zone).font(DeskTypography.controlLabel)
             TextField("Find a timezone", text: $zoneSearch).textFieldStyle(DeskFieldStyle())
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
@@ -235,8 +235,8 @@ struct OvernightSessionsPane: View {
                 .foregroundStyle(DeskStyle.muted)
             Text(value).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).padding(16).frame(height: 76)
-            .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
+            .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
+            .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
     }
 
     var body: some View {
@@ -246,7 +246,7 @@ struct OvernightSessionsPane: View {
                     Image(systemName: "moon.stars.fill")
                         .font(.system(size: 26, weight: .light)).foregroundStyle(.indigo.opacity(0.9))
                         .frame(width: 58, height: 58)
-                        .background(Color.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                        .background(Color.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: DeskRadius.sheet))
                     VStack(alignment: .leading, spacing: 6) {
                         Text("AFTER HOURS").font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .tracking(2).foregroundStyle(DeskStyle.muted)
@@ -271,8 +271,8 @@ struct OvernightSessionsPane: View {
                                     .font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
                             }.lineLimit(1)
                         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).padding(16).frame(height: 76)
-                            .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 12))
-                            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
+                            .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
+                            .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
                     }.buttonStyle(.plain).frame(minWidth: 0, maxWidth: .infinity)
                         .help("Edit session time and timezone · " + window.zone)
                         .popover(isPresented: $editingWindow) { windowEditor }
@@ -284,7 +284,7 @@ struct OvernightSessionsPane: View {
                         Text("Plan your night").font(.system(size: 16, weight: .semibold))
                         Spacer()
                         Text(windowDate)
-                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(DeskStyle.muted)
+                            .font(DeskTypography.codeSmall).foregroundStyle(DeskStyle.muted)
                     }
                     DeskEyebrow(title: "Research goal")
                     DeskChoiceMenu(title: goal.rawValue, choices: OvernightGoal.allCases.map(\.rawValue), selection: goal.rawValue) {
@@ -296,8 +296,8 @@ struct OvernightSessionsPane: View {
                         .font(DeskTypography.code)
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                         .background(DeskStyle.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskStyle.edge, lineWidth: 1) }
+                        .clipShape(RoundedRectangle(cornerRadius: DeskRadius.card))
+                        .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1) }
                     DeskEyebrow(title: "Model")
                     DeskChoiceMenu(title: selectedModel.capitalized, choices: ["Sonnet", "Opus", "Haiku"], selection: selectedModel.capitalized) {
                         selectedModel = $0.lowercased()
@@ -309,20 +309,20 @@ struct OvernightSessionsPane: View {
                     }.buttonStyle(DeskButtonStyle(prominent: true))
                         .disabled(model.busy || !validWindow || model.jobs.contains(where: \.active) || (goal == .custom && instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 }.padding(20)
-                    .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(DeskStyle.edge, lineWidth: 1) }
+                    .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.sheet))
+                    .overlay { RoundedRectangle(cornerRadius: DeskRadius.sheet).strokeBorder(DeskStyle.edge, lineWidth: 1) }
                 if !model.error.isEmpty { DeskErrorBanner(message: model.error, title: "Overnight session needs attention", onDismiss: { model.error = "" }) }
                 HStack {
                     Text("Session journal").font(.system(size: 17, weight: .semibold))
-                    Text("\(model.jobs.count)").font(.system(size: 11, design: .monospaced)).foregroundStyle(DeskStyle.muted)
+                    Text("\(model.jobs.count)").font(DeskTypography.codeSmall).foregroundStyle(DeskStyle.muted)
                     Spacer()
                 }.padding(.top, 10)
                 if model.jobs.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "moon.zzz").font(.system(size: 26, weight: .light))
-                        Text("Quiet night so far").font(.system(size: 13, weight: .medium))
+                        Text("Quiet night so far").font(DeskTypography.label)
                     }.foregroundStyle(DeskStyle.muted).frame(maxWidth: .infinity).padding(30)
-                        .background(DeskStyle.surface.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
+                        .background(DeskStyle.surface.opacity(0.5), in: RoundedRectangle(cornerRadius: DeskRadius.card))
                 }
                 ForEach(model.jobs) { job in
                     VStack(alignment: .leading, spacing: 8) {
@@ -349,8 +349,8 @@ struct OvernightSessionsPane: View {
                         DisclosureGroup("Report location") {
                             Text(job.folder).font(.caption2.monospaced()).foregroundStyle(DeskStyle.muted).textSelection(.enabled)
                         }.font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
-                    }.padding(18).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 14))
-                        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(DeskStyle.edge, lineWidth: 1) }
+                    }.padding(18).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
+                        .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1) }
                 }
                 if !model.report.isEmpty {
                     HStack { DeskEyebrow(title: "Report"); Spacer(); Button("Close") { model.report = "" }.buttonStyle(DeskButtonStyle(compact: true)) }

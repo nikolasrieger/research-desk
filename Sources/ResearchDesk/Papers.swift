@@ -214,7 +214,7 @@ struct PapersPane: View {
                                        choices: ["All tags"] + Array(Set(papers.flatMap(\.tags))).sorted(),
                                        selection: tagFilter) { tagFilter = $0 }.fixedSize()
                         Spacer()
-                        Text("\(visible.count)").font(.system(size: 11, design: .monospaced)).foregroundStyle(DeskStyle.muted)
+                        Text("\(visible.count)").font(DeskTypography.codeSmall).foregroundStyle(DeskStyle.muted)
                     }
                     ScrollView {
                         LazyVStack(spacing: 3) {
@@ -285,7 +285,7 @@ private struct PaperDetail: View {
                         Text(paper.sourceURL == nil ? "arXiv:\(paper.id) · \(paper.year) · \(paper.category)" : paper.url.absoluteString).font(.caption).foregroundStyle(DeskStyle.muted)
                         Text(paper.abstract).font(DeskTypography.body).lineSpacing(5)
                         Divider()
-                        Text(paper.bibtex).font(.system(size: 11, design: .monospaced))
+                        Text(paper.bibtex).font(DeskTypography.codeSmall)
                     }.textSelection(.enabled).padding(24).frame(maxWidth: 850, alignment: .leading)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }

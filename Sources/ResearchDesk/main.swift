@@ -75,8 +75,8 @@ struct DeskSpatialMark: View {
     var body: some View {
         DeskMark(size: 44)
             .frame(width: 96, height: 96)
-            .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 20))
-            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(DeskStyle.edge, lineWidth: 1) }
+            .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: DeskRadius.sheet))
+            .overlay { RoundedRectangle(cornerRadius: DeskRadius.sheet).strokeBorder(DeskStyle.edge, lineWidth: 1) }
             .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
             .frame(width: 240, height: 140)
             .allowsHitTesting(false).accessibilityHidden(true)
@@ -110,19 +110,19 @@ struct DeskButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 11, weight: .medium))
+                .font(DeskTypography.controlLabel)
                 .foregroundStyle(prominent ? DeskStyle.highlight : DeskStyle.accent.opacity(hovered ? 1 : 0.84))
                 .padding(.horizontal, compact ? 7 : 11)
                 .frame(minHeight: compact ? 26 : 31)
                 .background {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
                         .fill(prominent ? DeskStyle.highlight.opacity(configuration.isPressed ? 0.24 : 0.14) : Color.white.opacity(configuration.isPressed ? 0.10 : hovered ? 0.045 : 0))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
                                 .strokeBorder(DeskStyle.accent.opacity(prominent ? 0.25 : hovered ? 0.22 : 0.12), lineWidth: 0.5)
                         }
                 }
-                .contentShape(RoundedRectangle(cornerRadius: 8))
+                .contentShape(RoundedRectangle(cornerRadius: DeskRadius.control))
                 .opacity(isEnabled ? 1 : 0.38)
                 .onHover { hovered = $0 }
                 .animation(.easeOut(duration: 0.12), value: hovered)
@@ -144,7 +144,7 @@ struct DeskSidebarRowStyle: ButtonStyle {
             configuration.label
                 .foregroundStyle(DeskStyle.accent)
                 .background {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
                         .fill(selected ? Color.white.opacity(0.115) : Color.white.opacity(configuration.isPressed ? 0.09 : hovered ? 0.045 : 0))
                 }
                 .onHover { hovered = $0 }
@@ -162,7 +162,7 @@ private struct DeskProjectRowStyle: ViewModifier {
     func body(content: Content) -> some View {
         content.foregroundStyle(DeskStyle.accent)
             .background {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
                     .fill(store.hasFreshReply(for: project) ? Color.blue.opacity(selected ? 0.24 : hovered ? 0.20 : 0.16) : Color.white.opacity(selected ? 0.115 : hovered ? 0.045 : 0))
             }
             .onHover { hovered = $0 }
@@ -203,8 +203,8 @@ struct DeskFieldStyle: TextFieldStyle {
         configuration.textFieldStyle(.plain)
             .font(DeskTypography.control)
             .padding(.horizontal, 10).frame(height: 32)
-            .background(DeskStyle.background.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
+            .background(DeskStyle.background.opacity(0.65), in: RoundedRectangle(cornerRadius: DeskRadius.control))
+            .overlay { RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
     }
 }
 
@@ -219,9 +219,9 @@ struct DeskMenuLabel: View {
         }
         .font(DeskTypography.control).foregroundStyle(DeskStyle.accent)
         .padding(.horizontal, 10).frame(height: 30)
-        .background(Color.white.opacity(0.025), in: RoundedRectangle(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
-        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .background(Color.white.opacity(0.025), in: RoundedRectangle(cornerRadius: DeskRadius.control))
+        .overlay { RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
+        .contentShape(RoundedRectangle(cornerRadius: DeskRadius.control))
     }
 }
 
@@ -380,19 +380,22 @@ enum AgentLocator {
         environment.append("SHELL=/bin/zsh")
         var agentArguments = resumeLatest && agent == "codex" ? ["resume", "--last"] : resumeID.map { agent == "codex" ? ["resume", $0] : ["--resume", $0] } ?? (agent == "claude" ? ["--session-id", claudeSessionID] : [])
         if resumeLatest && agent == "gemini" { agentArguments = ["--continue"] }
+        if agent == "claude" && !project.isRemote { agentArguments.insert(contentsOf: ["--permission-mode", "auto"], at: 0) }
         if let initialPrompt { agentArguments.append(initialPrompt) }
         let workingDirectory = resumeWorkspace.flatMap { $0.hasPrefix("/") ? $0 : nil } ?? project.path
-        if agent == "terminal" {
+        if agent == "ssh-login" {
+            terminal.startProcess(executable: "/usr/bin/ssh", args: Command.sshLoginArguments(host: project.host), environment: environment)
+        } else if agent == "terminal" {
             if project.isRemote {
                 let remoteCommand = "cd " + Command.shellQuote(project.path) + " && exec \"${SHELL:-/bin/bash}\" -l"
-                terminal.startProcess(executable: "/usr/bin/ssh", args: ["-t", "--", project.host, remoteCommand], environment: environment)
+                terminal.startProcess(executable: "/usr/bin/ssh", args: Command.interactiveSSHArguments(host: project.host, command: remoteCommand), environment: environment)
             } else {
                 terminal.startProcess(executable: "/bin/zsh", args: ["-l"], environment: environment, currentDirectory: project.path)
             }
         } else if project.isRemote {
             let agentCommand = ([agent == "gemini" ? "agy" : agent] + agentArguments).map(Command.shellQuote).joined(separator: " ")
             let remoteCommand = "cd " + Command.shellQuote(workingDirectory) + " && exec \"${SHELL:-/bin/bash}\" -lic " + Command.shellQuote(agentCommand)
-            terminal.startProcess(executable: "/usr/bin/ssh", args: ["-t", "--", project.host, remoteCommand], environment: environment)
+            terminal.startProcess(executable: "/usr/bin/ssh", args: Command.interactiveSSHArguments(host: project.host, command: remoteCommand), environment: environment)
         } else if let executable {
             let bundledCodex = agent == "codex" && executable.contains("/.vscode") && executable.contains("/extensions/openai.chatgpt-")
             terminal.startProcess(executable: executable, args: (bundledCodex ? ["--no-daemon"] : []) + agentArguments, environment: environment, currentDirectory: workingDirectory)
@@ -555,10 +558,10 @@ enum Command {
         }
         process.standardOutput = output
         process.standardError = error
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
         do { try process.run() } catch { return ("", error.localizedDescription, -1) }
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if process.isRunning { process.terminate(); process.waitUntilExit(); return ("", "Timed out", -1) }
+        if finished.wait(timeout: .now() + timeout) == .timedOut { process.terminate(); process.waitUntilExit(); return ("", "Timed out", -1) }
         let outputRead = try? FileHandle(forReadingFrom: outputURL)
         let errorRead = try? FileHandle(forReadingFrom: errorURL)
         let stdout = String(data: (try? outputRead?.read(upToCount: maxOutput)) ?? Data(), encoding: .utf8) ?? ""
@@ -569,13 +572,41 @@ enum Command {
 
     static func shellQuote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
+    static func hasConfiguredControlPath(_ configuration: String) -> Bool {
+        configuration.split(separator: "\n").contains { line in
+            let fields = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            return fields.count == 2 && fields[0].lowercased() == "controlpath" && fields[1].lowercased() != "none"
+        }
+    }
+
     static func sshArguments(host: String, command: String) -> [String] {
         var arguments = ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
                          "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
-        if let sshControlDirectory {
-            arguments += ["-o", "ControlMaster=auto", "-o", "ControlPersist=2m", "-o", "ControlPath=\(sshControlDirectory)/%C"]
+        // Respect an existing SSH multiplexing socket, which may carry an
+        // interactive authentication that cannot be repeated in batch mode.
+        let configuration = run("/usr/bin/ssh", ["-G", "--", host], timeout: 5).0
+        if !hasConfiguredControlPath(configuration), let sshControlDirectory {
+            arguments += ["-o", "ControlMaster=auto", "-o", "ControlPersist=yes", "-o", "ControlPath=\(sshControlDirectory)/%C"]
         }
         return arguments + [host, command]
+    }
+
+    static func interactiveSSHArguments(host: String, command: String) -> [String] {
+        var arguments = sshArguments(host: host, command: command)
+        arguments[0] = "-t"
+        if let index = arguments.firstIndex(of: "BatchMode=yes") {
+            arguments[index] = "BatchMode=no"
+        }
+        return arguments
+    }
+
+    static func sshLoginArguments(host: String) -> [String] {
+        var arguments = interactiveSSHArguments(host: host, command: "true")
+        arguments[0] = "-tt"
+        // Make the authenticated connection reusable even when the user's
+        // configured ControlPath does not enable a persistent master itself.
+        arguments.insert(contentsOf: ["-o", "ControlMaster=auto", "-o", "ControlPersist=yes"], at: 1)
+        return arguments
     }
 
     static func ssh(_ host: String, _ command: String, maxOutput: Int = 200_000, timeout: TimeInterval = 30) -> (String, String, Int32) {
@@ -676,7 +707,6 @@ enum Command {
     @Published var projects: [Project] = []
     @Published var snapshots: [UUID: Snapshot] = [:]
     @Published var selected: UUID?
-    @Published var paperSelected = false
     @Published var ideasSelected = false
     @Published var statisticsSelected = false
     @Published var storageError = ""
@@ -688,9 +718,6 @@ enum Command {
     @Published var sshHosts: [String] = []
     @Published var showRemoteBrowser = false
     @Published var agentError = ""
-    @Published var paperError = ""
-    @Published var paperRepository = ""
-    @Published var paperAgent: AgentSession?
     @Published var sessions: [UUID: AgentSession] = [:]
     @Published var terminals: [UUID: AgentSession] = [:]
     @Published var history: [UUID: [SavedAgentSession]] = [:]
@@ -708,18 +735,27 @@ enum Command {
         return browser
     }
     @Published var favoriteSessionKeys: Set<String> = []
-    @Published var notes: [UUID: String] = [:]
+    private(set) var notes: [UUID: String] = [:]
+    private var projectNotes: [UUID: ProjectNote] = [:]
+    func note(for project: Project) -> ProjectNote {
+        if let note = projectNotes[project.id] { return note }
+        let note = ProjectNote(text: notes[project.id] ?? "")
+        projectNotes[project.id] = note
+        return note
+    }
     @Published var showRename = false
     @Published var renameText = ""
     private var renameID: UUID?
     private let defaults: UserDefaults
+    private var noteSaveTask: Task<Void, Never>?
+    private var notesNeedSaving = false
 
     init(defaults: UserDefaults = UserDefaults(suiteName: WorkspaceStorage.domain) ?? .standard,
          loadWorkspace: Bool = true) {
         self.defaults = defaults
         guard loadWorkspace else { return }
         let legacy = UserDefaults(suiteName: "ResearchDesk")
-        for key in ["sessionHistory", "favoriteSessionKeys", "projectNotes", "paperRepository"] {
+        for key in ["sessionHistory", "favoriteSessionKeys", "projectNotes"] {
             if defaults.object(forKey: key) == nil, let value = legacy?.object(forKey: key) {
                 defaults.set(value, forKey: key)
             }
@@ -734,11 +770,8 @@ enum Command {
            let stored = try? JSONDecoder().decode([UUID: Date].self, from: data) { historyChecked = stored }
         favoriteSessionKeys = Set(defaults.stringArray(forKey: "favoriteSessionKeys") ?? [])
         if let data = defaults.data(forKey: "projectNotes"), let stored = try? JSONDecoder().decode([UUID: String].self, from: data) { notes = stored }
-        paperRepository = defaults.string(forKey: "paperRepository") ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/Projects/paper-app").path
         let previousSelection = defaults.string(forKey: "selectedWorkspaceID").flatMap(UUID.init(uuidString:))
         selected = projects.contains(where: { $0.id == previousSelection && $0.archived != true }) ? previousSelection : projects.first(where: { $0.archived != true })?.id
-        paperSelected = defaults.bool(forKey: "paperSelected")
         refresh()
     }
 
@@ -751,7 +784,7 @@ enum Command {
         if archived && selected == project.id { selected = activeProjects.first?.id }
         persist()
     }
-    var statisticsProject: Project? { statisticsSelected || ideasSelected || paperSelected ? nil : current }
+    var statisticsProject: Project? { statisticsSelected || ideasSelected ? nil : current }
     var statisticsSelectionKey: String? { statisticsProject.map { StatisticsProject.key(host: $0.host, path: $0.path) } }
 
     func moveProject(_ id: UUID, to target: UUID, after: Bool) {
@@ -773,14 +806,6 @@ enum Command {
 
     private func saveSelection() {
         defaults.set(selected?.uuidString, forKey: "selectedWorkspaceID")
-        defaults.set(paperSelected, forKey: "paperSelected")
-    }
-
-    func selectPaperWorkspace() {
-        statisticsSelected = false
-        ideasSelected = false
-        paperSelected = true
-        saveSelection()
     }
 
     func prepareRename(_ project: Project) {
@@ -806,8 +831,25 @@ enum Command {
     }
 
     func setNote(_ text: String, for project: Project) {
+        guard notes[project.id] != text else { return }
         notes[project.id] = text
-        if let data = try? JSONEncoder().encode(notes) { defaults.set(data, forKey: "projectNotes") }
+        note(for: project).text = text
+        notesNeedSaving = true
+        noteSaveTask?.cancel()
+        noteSaveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            self?.flushNotes()
+        }
+    }
+
+    func flushNotes() {
+        noteSaveTask?.cancel()
+        noteSaveTask = nil
+        guard notesNeedSaving else { return }
+        if let data = try? JSONEncoder().encode(notes) {
+            defaults.set(data, forKey: "projectNotes")
+            notesNeedSaving = false
+        }
     }
 
     func addLocal() { showLocalFolder = true }
@@ -829,7 +871,7 @@ enum Command {
         let path = remotePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty, path.hasPrefix("/"), !projects.contains(where: { $0.host == host && $0.path == path }) else { return }
         let project = Project(name: URL(fileURLWithPath: path).lastPathComponent, path: path, host: host)
-        projects.append(project); selected = project.id; paperSelected = false; statisticsSelected = false
+        projects.append(project); selected = project.id; statisticsSelected = false
         remoteHost = ""; remotePath = ""; showRemote = false
         persist(); refresh()
     }
@@ -906,9 +948,9 @@ enum Command {
     }
 
     func shutdown() {
+        flushNotes()
         for session in sessions.values { session.stop() }
         for terminal in terminals.values { terminal.stop() }
-        paperAgent?.stop()
         Command.closeSSHConnections(hosts: projects.filter(\.isRemote).map(\.host))
     }
 
@@ -949,35 +991,7 @@ enum Command {
         statisticsSelected = false
         ideasSelected = false
         selected = project.id
-        paperSelected = false
         saveSelection()
-    }
-
-    var paperProject: Project {
-        Project(id: UUID(uuidString: "d63c5850-9630-4fbd-b8e7-695b340fd2fb")!, name: "PaperDaily", path: paperRepository)
-    }
-
-    func choosePaperRepository() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.prompt = "Choose paper-app repo"
-        panel.directoryURL = URL(fileURLWithPath: paperRepository)
-        if panel.runModal() == .OK, let path = panel.url?.path {
-            paperRepository = path
-            defaults.set(path, forKey: "paperRepository")
-            paperError = ""
-        }
-    }
-
-    func openPaperAgent() {
-        paperError = ""
-        guard paperAgent?.ended != false else { return }
-        guard let executable = AgentLocator.executable("claude") else {
-            paperError = "Claude Code CLI was not found on this Mac. Install it to use the interactive console."
-            return
-        }
-        paperAgent = AgentSession(project: paperProject, agent: "claude", executable: executable)
     }
 
     private func saveHistory() {
@@ -1046,6 +1060,7 @@ enum Command {
     @State private var showSharedSkills = false
     @State private var showArchived = false
     @State private var movingWorkspace: Project?
+    @State private var showRemoteLogin = false
     @AppStorage("petVisible", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var petVisible = true
     @AppStorage("sidebarHidden", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var sidebarHidden = false
     var body: some Scene {
@@ -1054,10 +1069,12 @@ enum Command {
                 if !sidebarHidden {
                 VStack(spacing: 0) {
                     HStack {
-                        HStack(spacing: 10) {
-                            DeskMark(size: 23)
-                            Text("Research Desk").font(.system(size: 14, weight: .semibold))
-                        }.foregroundStyle(DeskStyle.accent)
+                        AppSwitcherMenu {
+                            HStack(spacing: 10) {
+                                DeskMark(size: 23)
+                                Text("Research Desk").font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                            }.foregroundStyle(DeskStyle.accent).fixedSize().contentShape(Rectangle())
+                        }
                         Spacer()
                         DeskSidebarToggle()
                     }.foregroundStyle(DeskStyle.muted)
@@ -1065,17 +1082,17 @@ enum Command {
                     Button { model.statisticsSelected = false; model.ideasSelected = true } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "square.and.pencil").font(.system(size: 15))
-                            Text("Research ideas").font(.system(size: 13, weight: .medium))
+                            Text("Research ideas").font(DeskTypography.label)
                             Spacer(minLength: 0)
                         }.padding(.horizontal, 13).frame(height: 42)
                     }.buttonStyle(DeskSidebarRowStyle(selected: model.ideasSelected && !model.statisticsSelected))
-                        .background(DeskStyle.highlight.opacity(0.09), in: RoundedRectangle(cornerRadius: 11))
-                        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(DeskStyle.highlight.opacity(0.18)) }
+                        .background(DeskStyle.highlight.opacity(0.09), in: RoundedRectangle(cornerRadius: DeskRadius.card))
+                        .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.highlight.opacity(0.18)) }
                         .padding(.horizontal, 12).padding(.bottom, 22)
                     Button { model.statisticsSelected = true } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "chart.bar.xaxis").font(.system(size: 15))
-                            Text("Statistics").font(.system(size: 13, weight: .medium))
+                            Text("Statistics").font(DeskTypography.label)
                             Spacer(minLength: 0)
                         }.padding(.horizontal, 13).frame(height: 42)
                     }.buttonStyle(DeskSidebarRowStyle(selected: model.statisticsSelected))
@@ -1095,10 +1112,10 @@ enum Command {
                                 HStack(spacing: 11) {
                                     Image(systemName: project.isRemote ? "network" : "folder.fill")
                                         .font(DeskTypography.body)
-                                        .foregroundStyle(model.selected == project.id && !model.paperSelected && !model.ideasSelected && !model.statisticsSelected ? DeskStyle.accent : DeskStyle.muted)
+                                        .foregroundStyle(model.selected == project.id && !model.ideasSelected && !model.statisticsSelected ? DeskStyle.accent : DeskStyle.muted)
                                         .frame(width: 19)
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(project.name).font(.system(size: 13, weight: model.selected == project.id && !model.paperSelected && !model.ideasSelected && !model.statisticsSelected ? .medium : .regular)).lineLimit(1)
+                                        Text(project.name).font(.system(size: 13, weight: model.selected == project.id && !model.ideasSelected && !model.statisticsSelected ? .medium : .regular)).lineLimit(1)
                                         if project.isRemote {
                                             Text(project.host).font(DeskTypography.small).foregroundStyle(DeskStyle.muted).lineLimit(1)
                                         }
@@ -1108,8 +1125,8 @@ enum Command {
                                 }
                                 .padding(.horizontal, 12).padding(.vertical, 9)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(RoundedRectangle(cornerRadius: 9))
-                            .modifier(DeskProjectRowStyle(selected: model.selected == project.id && !model.paperSelected && !model.ideasSelected && !model.statisticsSelected, project: project))
+                                .contentShape(RoundedRectangle(cornerRadius: DeskRadius.control))
+                            .modifier(DeskProjectRowStyle(selected: model.selected == project.id && !model.ideasSelected && !model.statisticsSelected, project: project))
                             .overlay {
                                 ProjectRowDrag(id: project.id, title: project.name,
                                     accepts: { id in model.projects.contains { $0.id == id } },
@@ -1139,8 +1156,6 @@ enum Command {
                     }
                     HStack {
                         Menu {
-                            Button("PaperDaily", systemImage: "book.closed") { model.selectPaperWorkspace() }
-                            Divider()
                             Button("Skills", systemImage: "sparkle") { showSharedSkills = true }
                             Button("Usage", systemImage: "chart.bar") { showUsage = true }
                             Button("Archived workspaces", systemImage: "archivebox") { showArchived = true }
@@ -1157,11 +1172,11 @@ enum Command {
                             }
                             .foregroundStyle(DeskStyle.muted)
                             .padding(.horizontal, 14).frame(height: 46)
-                            .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
-                            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
+                            .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: DeskRadius.card))
+                            .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
                         }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(DeskStyle.muted)
-                        .foregroundStyle(DeskStyle.muted).help("Settings, connections & PaperDaily")
+                        .foregroundStyle(DeskStyle.muted).help("Settings & connections")
                         Spacer()
                     }.padding(.horizontal, 18).padding(.vertical, 12)
                     .sheet(isPresented: $showUsage) { ClaudeUsagePane() }
@@ -1180,8 +1195,6 @@ enum Command {
                     StatisticsPane(projects: model.projects, store: statistics)
                 } else if model.ideasSelected {
                     ResearchIdeasPane(model: model)
-                } else if model.paperSelected {
-                    PaperWorkspace(model: model)
                 } else if let project = model.current {
                     ProjectDetail(project: project, snapshot: model.snapshots[project.id] ?? Snapshot(), model: model)
                         .id(StatisticsProject(project).id)
@@ -1206,7 +1219,7 @@ enum Command {
             .environment(\.deskToggleSidebar, { sidebarHidden.toggle() })
             .environment(\.deskSidebarHidden, sidebarHidden)
             .buttonStyle(DeskButtonStyle())
-            .frame(minWidth: 1000, minHeight: 680)
+            .frame(minWidth: 820, minHeight: 560)
             .preferredColorScheme(.dark)
             .tint(DeskStyle.highlight)
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
@@ -1217,8 +1230,10 @@ enum Command {
                 statistics.start()
                 statistics.select(model.statisticsProject)
             }
-            .onDisappear { statistics.select(nil) }
+            .onDisappear { model.flushNotes(); statistics.select(nil) }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in model.flushNotes() }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
+                model.flushNotes()
                 statistics.select(nil)
             }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
@@ -1250,12 +1265,21 @@ enum Command {
                             model.showRemoteBrowser = true
                         }.disabled(model.remoteHost.isEmpty)
                     }
+                    HStack {
+                        Button("SSH login…", systemImage: "key") { showRemoteLogin = true }
+                            .disabled(model.remoteHost.isEmpty)
+                        Text("Use for password or verification-code prompts before browsing.")
+                            .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                    }
                     HStack { Spacer(); Button("Cancel") { model.showRemote = false }; Button("Add") { model.addRemote() }.buttonStyle(DeskButtonStyle(prominent: true)).disabled(model.remoteHost.isEmpty || !model.remotePath.hasPrefix("/")) }
                 }.padding(24).frame(width: 520)
                 .sheet(isPresented: $model.showRemoteBrowser) {
                     ProjectFolderPicker(host: model.remoteHost, initialPath: model.remotePath.isEmpty ? "~" : model.remotePath) { folders in
                         if let folder = folders.first { model.remotePath = folder.path }
                     }
+                }
+                .sheet(isPresented: $showRemoteLogin) {
+                    SSHLoginPane(host: model.remoteHost) { }
                 }
             }
         }
@@ -1277,12 +1301,15 @@ struct ProjectDetail: View {
     private var tab: Int { model.projectTabs[project.id].flatMap { $0 == 0 ? 1 : $0 } ?? 1 }
     @State private var favoritesOnly = false
     @State private var agentFilter = "all"
+    @State private var showSSHLogin = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal) {
-              HStack(spacing: 0) {
-                if sidebarHidden { DeskSidebarToggle().padding(.trailing, 6) }
+            HStack(spacing: 8) {
+              if sidebarHidden { DeskSidebarToggle() }
+              ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                  HStack(spacing: 0) {
                 tabButton("Agent console", "terminal", 1)
                 tabButton("Terminal", "greaterthan.square", 2)
                 tabButton("Notes", "note.text", 3)
@@ -1290,11 +1317,17 @@ struct ProjectDetail: View {
                 tabButton("Browser", "globe", 7)
                 tabButton("Artifacts", "globe", 5)
                 tabButton("Overnight sessions", "moon.stars", 6)
-                Spacer()
+                  }
+                }.scrollIndicators(.hidden)
+                  .onChange(of: tab) { _, value in proxy.scrollTo(value, anchor: .center) }
+              }
+                if project.isRemote {
+                    Button { showSSHLogin = true } label: { Label("SSH login", systemImage: "key") }
+                        .buttonStyle(DeskButtonStyle(compact: true)).help("Authenticate this SSH connection")
+                }
                 Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(DeskButtonStyle(compact: true)).help("Refresh project status").disabled(model.busy)
-              }
-            }.scrollIndicators(.hidden).padding(.horizontal, 12).padding(.top, 4)
+            }.padding(.horizontal, 12).padding(.top, 4)
             Rectangle().fill(DeskStyle.edge).frame(height: 0.5)
             Group {
                 switch tab {
@@ -1309,12 +1342,19 @@ struct ProjectDetail: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(DeskStyle.background)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(DeskStyle.edge, lineWidth: 1) }
+                .clipShape(RoundedRectangle(cornerRadius: DeskRadius.card))
+                .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1) }
                 .padding(.horizontal, 8).padding(.top, 6)
             statusBar
         }
         .background { DeskMetalSurface() }
+        .sheet(isPresented: $showSSHLogin) {
+            SSHLoginPane(host: project.host) {
+                model.fileBrowser(for: project).load(project.path)
+                model.refresh()
+                model.refreshHistory(project, force: true)
+            }
+        }
     }
 
     @State private var showGitError = false
@@ -1333,7 +1373,7 @@ struct ProjectDetail: View {
                         .help("Show Git error details")
                         .popover(isPresented: $showGitError) {
                             VStack(alignment: .leading, spacing: 12) {
-                                Text("Git status").font(.headline)
+                                Text("Git status").font(DeskTypography.sheetTitle)
                                 DeskErrorBanner(message: snapshot.error, title: "Could not read Git status")
                             }.padding(20).frame(width: 440)
                         }
@@ -1347,6 +1387,7 @@ struct ProjectDetail: View {
 
     private func tabButton(_ title: String, _ symbol: String, _ index: Int) -> some View {
         DeskTab(title: title, symbol: symbol, selected: tab == index) { model.projectTabs[project.id] = index }
+            .id(index)
     }
 
     private var agent: some View {
@@ -1391,7 +1432,7 @@ struct ProjectDetail: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text("Saved sessions")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(DeskTypography.controlLabel)
                                 .foregroundStyle(DeskStyle.muted)
                             Spacer()
                             Menu {
@@ -1506,7 +1547,7 @@ struct ProjectDetail: View {
             HStack(spacing: 10) {
                 Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(DeskStyle.muted)
                     .frame(width: 18)
-                Text(name.capitalized).font(.system(size: 13, weight: .medium))
+                Text(name.capitalized).font(DeskTypography.label)
                 Spacer()
                 Text("\(previous.count) saved").font(.caption).foregroundStyle(DeskStyle.muted)
             }

@@ -169,7 +169,7 @@ struct ArtifactsPane: View {
                                         .lineLimit(1).truncationMode(.middle)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 9).padding(.vertical, 8)
-                                    .background(selectedPath == path ? DeskStyle.highlight.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                                    .background(selectedPath == path ? DeskStyle.highlight.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: DeskRadius.control))
                                     .contentShape(Rectangle())
                             }.buttonStyle(.plain).help(path)
                                 .contextMenu {
@@ -228,7 +228,7 @@ struct ArtifactsPane: View {
     }
     private func chooseHTML() {
         previewCancellation?.cancel()
-        let panel = NSOpenPanel()
+        let panel = DeskOpenPanel()
         panel.allowedContentTypes = [.html]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false

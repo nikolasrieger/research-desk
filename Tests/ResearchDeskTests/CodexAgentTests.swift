@@ -2,6 +2,33 @@ import XCTest
 @testable import ResearchDesk
 
 final class CodexAgentTests: XCTestCase {
+    func testConversationDiscoveryExcludesAutomaticReviewThreads() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("sessions/2026/12/07")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let normalID = UUID().uuidString
+        let reviewID = UUID().uuidString
+        let fallbackID = UUID().uuidString
+        for (id, metadata) in [
+            (normalID, ["thread_source": "user"] as [String: Any]),
+            (reviewID, ["thread_source": "guardian_review"]),
+            (fallbackID, ["source": ["subagent": ["other": "guardian"]]])
+        ] {
+            var payload = metadata
+            payload["id"] = id; payload["cwd"] = "/tmp/project"
+            payload["base_instructions"] = String(repeating: "x", count: 100_000)
+            let event: [String: Any] = ["type": "session_meta", "payload": payload]
+            let data = try JSONSerialization.data(withJSONObject: event)
+            try (data + Data("\n".utf8)).write(to: directory.appendingPathComponent("rollout-" + id + ".jsonl"))
+        }
+        let command = "CODEX_HOME=" + Command.shellQuote(root.path) + " CLAUDE_CONFIG_DIR=" + Command.shellQuote(root.appendingPathComponent("claude").path) + " python3 -c " + Command.shellQuote(BriefConversationHistory.script)
+        let result = Command.run("/bin/zsh", ["-c", command])
+        XCTAssertEqual(result.2, 0, result.1)
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        let sessions = try decoder.decode([SavedAgentSession].self, from: Data(result.0.utf8))
+        XCTAssertEqual(sessions.map(\.id), [normalID])
+    }
     func testFinalAnswerExcludesCommentaryAndToolSteps() {
         var state = CodexSessionState()
         state.observeItem(["type": "agentMessage", "phase": "commentary", "text": "Checking files"])

@@ -26,7 +26,7 @@ final class BriefTransport: @unchecked Sendable {
             let command = ([agent == "gemini" ? "agy" : agent] + args).map(Command.shellQuote).joined(separator: " ")
             let remote = "cd " + Command.shellQuote(project.path) + " && exec \"${SHELL:-/bin/bash}\" -lic " + Command.shellQuote(command)
             process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            process.arguments = ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "--", project.host, remote]
+            process.arguments = Command.sshArguments(host: project.host, command: remote)
         } else {
             guard let executable else { throw ResearchError.message("\(agent.capitalized) was not found on this Mac. Install the CLI and sign in before sending an instruction.") }
             process.executableURL = URL(fileURLWithPath: executable)
@@ -146,6 +146,10 @@ struct BriefChangedFile: Decodable, Identifiable, Sendable {
     let diff: String
     var id: String { path }
 }
+struct HeightKey: Equatable { let text: String; let width: CGFloat }
+/// Reference box so caching during `body` does not trigger a state update.
+final class HeightCache { var value: (key: HeightKey, height: CGFloat)? }
+
 struct BriefAttachment: Identifiable {
     let id = UUID()
     let label: String
@@ -328,7 +332,11 @@ struct BriefAttachment: Identifiable {
     @Published var interrupted = false
     @Published var replies: [BriefReply] = []
     @Published var index = 0
-    @Published var instruction = ""
+    let draft = BriefDraft()
+    var instruction: String {
+        get { draft.text }
+        set { if draft.text != newValue { draft.text = newValue } }
+    }
     @Published var attachments: [BriefAttachment] = []
     @Published var progress: [String] = []
     private var pendingProgress: [String] = []
@@ -1320,7 +1328,21 @@ private struct BriefChatRow: View {
     }
 }
 
-private struct BriefInstructionPreview: View {
+@MainActor final class BriefDraft: ObservableObject {
+    @Published var text = ""
+}
+
+private struct BriefDraftView<Content: View>: View {
+    @ObservedObject var draft: BriefDraft
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        let _ = draft.text
+        content()
+    }
+}
+
+private struct BriefInstructionPreview: View, Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.source == rhs.source }
     let source: String
     @State private var expanded = false
     private var preview: String {
@@ -1340,7 +1362,7 @@ private struct BriefInstructionPreview: View {
             }.frame(maxHeight: 180)
         } label: {
             HStack(spacing: 10) {
-                Text("Last message").font(.system(size: 11, weight: .medium))
+                Text("Last message").font(DeskTypography.controlLabel)
                 if !expanded {
                     Text(preview).font(DeskTypography.caption).lineLimit(1).truncationMode(.tail)
                 }
@@ -1358,6 +1380,7 @@ struct BriefAgentView: View {
     @StateObject private var dictation = ConsoleDictation()
     @FocusState private var instructionFocused: Bool
     @State private var inspector = 0
+    @State private var inspectorVisible = true
     @State private var previewPath: String?
     @State private var fileID: String?
     @State private var selected: Set<Int> = []
@@ -1368,17 +1391,22 @@ struct BriefAgentView: View {
     @State private var customModel = ""
     @State private var showCustomModel = false
     @State private var showSharedSkills = false
+    @State private var showAttachRemote = false
+    @State private var heightCache = HeightCache()
     private var file: BriefChangedFile? { session.changes.first { $0.id == fileID } ?? session.changes.first }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Button(action: goBack) { Label("Conversations", systemImage: "chevron.left") }
-                Text(session.agentName + " · " + session.title).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                Text(session.agentName + " · " + session.title).font(DeskTypography.label).lineLimit(1).truncationMode(.tail)
                     .help(session.project.path)
                 Spacer(minLength: 8)
                 Button("Continue conversation", systemImage: "play") { session.continueConversation() }
                     .disabled(!session.canContinue || session.reloading)
+                Button { inspectorVisible.toggle() } label: { Image(systemName: "sidebar.right") }
+                    .help(inspectorVisible ? "Hide inspector" : "Show inspector")
+                    .accessibilityLabel(inspectorVisible ? "Hide inspector" : "Show inspector")
             }.buttonStyle(DeskButtonStyle()).padding(.horizontal, 16).padding(.vertical, 8)
             Divider()
             if model.sessions[session.project.id]?.ended == false {
@@ -1389,7 +1417,7 @@ struct BriefAgentView: View {
                     responseNavigation
                     contextIndicator
                     if let reply = session.current {
-                        BriefInstructionPreview(source: reply.instruction).id(reply.id)
+                        BriefInstructionPreview(source: reply.instruction).equatable().id(reply.id)
                         if reply.incomplete {
                             Label("Interrupted response · may be incomplete", systemImage: "pause.circle")
                                 .font(DeskTypography.caption).foregroundStyle(.orange)
@@ -1407,14 +1435,16 @@ struct BriefAgentView: View {
                             .font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    composer
+                    BriefDraftView(draft: session.draft) { composer }
                 }.frame(minWidth: 240, idealWidth: 600, maxWidth: .infinity)
                     .background(DeskStyle.background)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskStyle.edge, lineWidth: 1) }
-                inspectorPane.frame(minWidth: inspector == 1 ? 390 : 190, idealWidth: inspector == 1 ? 440 : 300, maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskStyle.edge, lineWidth: 1) }
+                    .clipShape(RoundedRectangle(cornerRadius: DeskRadius.card))
+                    .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1) }
+                if inspectorVisible {
+                    inspectorPane.frame(minWidth: 240, idealWidth: inspector == 1 ? 440 : 300, maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: DeskRadius.card))
+                        .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1) }
+                }
             }.padding(8)
         }
         .background(DeskStyle.background)
@@ -1425,12 +1455,13 @@ struct BriefAgentView: View {
         .onDisappear { responseVisible = false; dictation.cancel() }
         .onChange(of: session.replies.count) { _, _ in markViewedResponse() }
         .onChange(of: session.index) { _, _ in markViewedResponse() }
+        .onChange(of: session.hasUnreadReply) { _, unread in if unread { markViewedResponse() } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in markViewedResponse() }
         .onChange(of: session.running) { _, running in
             if running { historyExpanded = false; dictation.cancel() }
         }
-        .onChange(of: session.permissions.count) { _, count in if count > 0 { inspector = 0 } }
-        .onChange(of: session.codexQuestions.count) { _, count in if count > 0 { inspector = 0 } }
+        .onChange(of: session.permissions.count) { _, count in if count > 0 { inspector = 0; inspectorVisible = true } }
+        .onChange(of: session.codexQuestions.count) { _, count in if count > 0 { inspector = 0; inspectorVisible = true } }
     }
 
     private var contextIndicator: some View {
@@ -1473,7 +1504,7 @@ struct BriefAgentView: View {
 
     private func openFileLink(_ url: URL) -> OpenURLAction.Result {
         guard let path = AgentFileLink.path(url, project: session.project) else { return .systemAction }
-        previewPath = path; inspector = 2
+        previewPath = path; inspector = 2; inspectorVisible = true
         return .handled
     }
     private func markViewedResponse() {
@@ -1507,6 +1538,13 @@ struct BriefAgentView: View {
         }.buttonStyle(DeskButtonStyle(compact: true)).padding(14)
     }
     private var inputHeight: CGFloat {
+        let key = HeightKey(text: session.instruction, width: inputWidth)
+        if let cached = heightCache.value, cached.key == key { return cached.height }
+        let height = measuredInputHeight
+        heightCache.value = (key, height)
+        return height
+    }
+    private var measuredInputHeight: CGFloat {
         let font = NSFont.systemFont(ofSize: 12)
         let bounds = (session.instruction + "\n").boundingRect(
             with: NSSize(width: max(100, inputWidth - 24), height: .greatestFiniteMagnitude),
@@ -1547,11 +1585,20 @@ struct BriefAgentView: View {
                     Color.clear.onAppear { inputWidth = proxy.size.width }
                         .onChange(of: proxy.size.width) { _, width in inputWidth = width }
                 })
-                .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(DeskStyle.edge))
+                .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+                .overlay(RoundedRectangle(cornerRadius: DeskRadius.control).stroke(DeskStyle.edge))
                 .accessibilityLabel("Instruction to " + session.agentName)
             HStack(spacing: 8) {
                 modelSelector
+                Menu {
+                    Button("From this Mac…") { attachFiles(FileAttachmentReader.chooseLocal(), host: nil) }
+                    if session.project.isRemote {
+                        Button("From \(session.project.host)…") { showAttachRemote = true }
+                    }
+                } label: { Label("Attach", systemImage: "paperclip").labelStyle(.iconOnly) }
+                    .menuStyle(.button).buttonStyle(DeskButtonStyle(compact: true)).menuIndicator(.hidden).fixedSize()
+                    .disabled(session.running || session.loadingHistory || session.reloading)
+                    .help("Add text files as reference for the next message")
                 Button("Skills", systemImage: "sparkle") { showSharedSkills = true }
                     .buttonStyle(DeskButtonStyle(compact: true))
                     .disabled(session.running || session.loadingHistory || session.reloading)
@@ -1576,6 +1623,12 @@ struct BriefAgentView: View {
             }
         }.padding(16).background { DeskMetalSurface() }
             .overlay(alignment: .top) { DeskStyle.edge.frame(height: 0.5) }
+            .sheet(isPresented: $showAttachRemote) {
+                LinkedRemoteFilePicker(project: session.project) { path in
+                    showAttachRemote = false
+                    attachFiles([path], host: session.project.host)
+                }
+            }
             .sheet(isPresented: $showSharedSkills) {
                 SharedSkillsPane(project: session.project) { attachment, target in
                     session.attachments.removeAll { $0.label == attachment.label }
@@ -1588,6 +1641,20 @@ struct BriefAgentView: View {
                     }
                 }
             }
+    }
+    private func attachFiles(_ paths: [String], host: String?) {
+        guard !paths.isEmpty else { return }
+        Task {
+            for path in paths {
+                let result = await Task.detached { FileAttachmentReader.read(path: path, host: host) }.value
+                switch result {
+                case .success(let attachment):
+                    session.attachments.removeAll { $0.label == attachment.label }
+                    session.attachments.append(attachment)
+                case .failure(let failure): session.error = failure.localizedDescription
+                }
+            }
+        }
     }
     private var modelSelector: some View {
         AgentModelMenu(
@@ -1604,7 +1671,7 @@ struct BriefAgentView: View {
         .help(session.activeModel.isEmpty ? "Choose the " + session.agentName + " model for this conversation" : "Active model: " + session.activeModel)
         .popover(isPresented: $showCustomModel) {
             VStack(alignment: .leading, spacing: 12) {
-                Text(session.agentName + " model").font(.headline)
+                Text(session.agentName + " model").font(DeskTypography.sheetTitle)
                 TextField("Model alias or full model ID", text: $customModel).textFieldStyle(DeskFieldStyle()).frame(width: 300)
                     .onSubmit { session.chooseModel(customModel); showCustomModel = false }
                 HStack {
@@ -1619,7 +1686,8 @@ struct BriefAgentView: View {
 
     private var inspectorPane: some View {
         VStack(spacing: 14) {
-            HStack(spacing: 0) {
+            ScrollView(.horizontal) {
+              HStack(spacing: 0) {
                 DeskTab(title: "Progress", symbol: "waveform.path", selected: inspector == 0) { inspector = 0 }
                 DeskTab(title: "Jobs", symbol: "list.bullet.rectangle", selected: inspector == 3) { inspector = 3 }
                 DeskTab(title: "Files", selected: inspector == 1) { inspector = 1 }
@@ -1628,7 +1696,8 @@ struct BriefAgentView: View {
                     Button { previewPath = nil; if inspector == 2 { inspector = 0 } } label: { Image(systemName: "xmark") }.buttonStyle(DeskButtonStyle(compact: true))
                 }
                 Spacer(minLength: 0)
-            }
+              }
+            }.scrollIndicators(.hidden)
             if inspector == 3 {
                 JobsPane(project: session.project).id(StatisticsProject(session.project).id)
             } else if inspector == 2, let previewPath {
@@ -1658,8 +1727,8 @@ struct BriefAgentView: View {
                                     .buttonStyle(DeskButtonStyle(compact: true)).help("Stop request")
                             }
                         }.padding(12)
-                            .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
+                            .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: DeskRadius.card))
+                            .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
                         ForEach($session.codexQuestions) { $question in
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(question.prompt).font(DeskTypography.controlLabel)
@@ -1697,7 +1766,7 @@ struct BriefAgentView: View {
                                         Button("Decline") { session.answer(permission, allow: false) }
                                         Button("Allow once") { session.answer(permission, allow: true) }
                                     }.buttonStyle(DeskButtonStyle())
-                                }.padding(12).background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 8))
+                                }.padding(12).background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: DeskRadius.control))
                             }
                         }
                         if !session.pastActions.isEmpty {
@@ -1716,7 +1785,7 @@ struct BriefAgentView: View {
             Divider()
             ScrollView(.horizontal) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(file.diff.components(separatedBy: "\n").enumerated()), id: \.offset) { index, line in
+                    ForEach(Array(RenderWorkCache.shared.diffLines(file.diff).enumerated()), id: \.offset) { index, line in
                         Button { select(index) } label: {
                             Text(line.isEmpty ? " " : line).font(.system(size: 10, design: .monospaced))
                                 .foregroundStyle(line.hasPrefix("+") ? DeskStyle.running : DeskStyle.accent)
@@ -1729,9 +1798,9 @@ struct BriefAgentView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DeskStyle.edge))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+        .overlay(RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(DeskStyle.edge))
+        .clipShape(RoundedRectangle(cornerRadius: DeskRadius.control))
     }
 
     private func select(_ index: Int) {
@@ -1744,7 +1813,7 @@ struct BriefAgentView: View {
     }
     private func attach() {
         guard let file, !selected.isEmpty else { return }
-        let lines = file.diff.components(separatedBy: "\n")
+        let lines = RenderWorkCache.shared.diffLines(file.diff)
         let chosen = selected.sorted().filter { lines.indices.contains($0) }
         session.attachments.append(BriefAttachment(label: file.path + " · \(chosen.count) diff lines", text: chosen.map { lines[$0] }.joined(separator: "\n")))
         selected.removeAll()

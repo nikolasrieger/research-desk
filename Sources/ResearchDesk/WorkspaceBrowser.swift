@@ -10,6 +10,7 @@ private struct BrowserTab: Codable, Identifiable {
 
 struct WorkspaceBrowser: View {
     let project: Project
+    @StateObject private var webViews = BrowserWebViewStore()
     @State private var tabs: [BrowserTab] = []
     @State private var selected: UUID?
     @State private var address = ""
@@ -42,7 +43,7 @@ struct WorkspaceBrowser: View {
                             .font(DeskTypography.control)
                             .foregroundStyle(selected == tab.id ? DeskStyle.accent : DeskStyle.muted)
                             .padding(.leading, 11).padding(.trailing, 5).frame(height: 32)
-                            .background(selected == tab.id ? DeskStyle.raised : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                            .background(selected == tab.id ? DeskStyle.raised : Color.clear, in: RoundedRectangle(cornerRadius: DeskRadius.control))
                         }
                     }
                 }.scrollIndicators(.hidden)
@@ -69,7 +70,7 @@ struct WorkspaceBrowser: View {
                 DeskErrorBanner(message: webError, title: "Could not open page", onDismiss: { webError = "" }).padding(8)
             }
             if let tab = tabs.first(where: { $0.id == selected }), let url = URL(string: tab.url) {
-                BrowserWebView(url: url, revision: revision, error: $webError) { url, title in
+                BrowserWebView(store: webViews, tabID: tab.id, url: url, revision: revision, error: $webError) { url, title in
                     guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
                     tabs[index].url = url.absoluteString
                     tabs[index].title = title
@@ -95,6 +96,7 @@ struct WorkspaceBrowser: View {
     private func choose(_ tab: BrowserTab) { selected = tab.id; address = tab.url; webError = ""; save() }
     private func add() { let tab = BrowserTab(); tabs.append(tab); choose(tab) }
     private func close(_ tab: BrowserTab) {
+        webViews.remove(tab.id)
         tabs.removeAll { $0.id == tab.id }
         if tabs.isEmpty { tabs = [BrowserTab()] }
         if selected == tab.id { choose(tabs[0]) } else { save() }
@@ -111,17 +113,45 @@ struct WorkspaceBrowser: View {
     }
 }
 
+@MainActor final class BrowserWebViewStore: ObservableObject {
+    private var views: [UUID: WKWebView] = [:]
+    private var recency: [UUID] = []
+    let capacity: Int
+    var retainedIDs: [UUID] { recency }
+    init(capacity: Int = 4) { self.capacity = max(1, capacity) }
+    func view(for id: UUID) -> (WKWebView, Bool) {
+        recency.removeAll { $0 == id }
+        recency.append(id)
+        if let view = views[id] { return (view, false) }
+        while views.count >= capacity, let oldest = recency.first, oldest != id { remove(oldest) }
+        let view = WKWebView()
+        views[id] = view
+        return (view, true)
+    }
+    func remove(_ id: UUID) {
+        recency.removeAll { $0 == id }
+        if let view = views.removeValue(forKey: id) {
+            view.stopLoading()
+            view.navigationDelegate = nil
+            view.uiDelegate = nil
+        }
+    }
+}
+
 private struct BrowserWebView: NSViewRepresentable {
+    let store: BrowserWebViewStore
+    let tabID: UUID
     let url: URL
     let revision: Int
     @Binding var error: String
     let onNavigate: (URL, String?) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(error: $error, onNavigate: onNavigate) }
     func makeNSView(context: Context) -> WKWebView {
-        let view = WKWebView()
+        let (view, isNew) = store.view(for: tabID)
+        context.coordinator.revision = revision
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
-        view.load(URLRequest(url: url))
+        if isNew { view.load(URLRequest(url: url)) }
         return view
     }
     func updateNSView(_ view: WKWebView, context: Context) {

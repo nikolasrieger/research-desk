@@ -54,6 +54,13 @@ enum SessionHistory {
                 try? handle.close()
                 guard let firstLine = String(data: prefix.prefix(while: { $0 != 10 }), encoding: .utf8),
                       firstLine.contains("\"cwd\":\"\(project.path)\"") else { continue }
+                if let data = firstLine.data(using: .utf8),
+                   let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                   let meta = event["payload"] as? [String: Any] {
+                    let source = meta["source"] as? [String: Any]
+                    let subagent = source?["subagent"] as? [String: Any]
+                    if meta["thread_source"] as? String == "guardian_review" || subagent?["other"] as? String == "guardian" { continue }
+                }
                 let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
                 result.append(SavedAgentSession(agent: "codex", id: id, modified: date, name: codexNames[id]))
             }
@@ -145,9 +152,14 @@ for f in codex[:1500]:
         continue
     with open(f, 'rb') as stream:
         head = stream.read(65536).split(b'\n', 1)[0]
-    match = re.search(rb'"cwd":"([^"]+)"', head)
-    if match:
-        out.append({'agent':'codex', 'id':sid, 'modified':stamp(f), 'workspace':match.group(1).decode('utf-8', 'replace'), 'name':names.get(sid)})
+    try: meta = json.loads(head).get('payload', {})
+    except (ValueError, UnicodeDecodeError, AttributeError): continue
+    source = meta.get('source')
+    subagent = source.get('subagent') if isinstance(source, dict) else None
+    if meta.get('thread_source') == 'guardian_review' or (isinstance(subagent, dict) and subagent.get('other') == 'guardian'): continue
+    cwd = meta.get('cwd')
+    if isinstance(cwd, str):
+        out.append({'agent':'codex', 'id':sid, 'modified':stamp(f), 'workspace':cwd, 'name':names.get(sid)})
 claude = glob.glob(h + '/.claude/projects/*/*.jsonl')
 claude.sort(key=os.path.getmtime, reverse=True)
 for index, f in enumerate(claude[:1500]):

@@ -134,13 +134,7 @@ struct AgentFilePreview: View {
         url.queryItems = [URLQueryItem(name: "path", value: location)]
         if let url = url.url, let path = AgentFileLink.path(url, project: project) { choose(path) }
     }
-    private func browse() {
-        if project.isRemote { showRemotePicker = true; return }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true; panel.canChooseDirectories = false
-        panel.directoryURL = URL(fileURLWithPath: project.path)
-        if panel.runModal() == .OK, let url = panel.url { choose(url.path) }
-    }
+    private func browse() { showRemotePicker = true }
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 6) {
@@ -165,13 +159,13 @@ struct AgentFilePreview: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Choose a file").font(.system(size: 13, weight: .medium))
+                    Text("Choose a file").font(DeskTypography.label)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(candidates, id: \.self) { candidate in
                                 Button { choose(candidate) } label: {
                                     Text(candidate.hasPrefix(project.path + "/") ? String(candidate.dropFirst(project.path.count + 1)) : candidate)
-                                        .font(.system(size: 11, design: .monospaced)).multilineTextAlignment(.leading)
+                                        .font(DeskTypography.codeSmall).multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading).padding(10)
                                 }.buttonStyle(DeskSidebarRowStyle(selected: false))
                             }
@@ -236,11 +230,11 @@ struct AgentFilePreviewContent: View {
                 DeskZoomableImage(image: image, animated: ext == "gif").id(path)
             } else if let text = content?.text {
                 if ["md", "markdown"].contains(ext) {
-                    MarkdownPreview(source: text, rendersTables: true, linksFilePaths: true)
+                    MarkdownPreview(source: text, rendersTables: true, linksFilePaths: true).equatable()
                         .environment(\.openURL, OpenURLAction { url in
                             openLink(AgentFileLink.relativeLink(url, document: path, project: project))
                         })
-                } else { ScrollView([.horizontal, .vertical]) { Text(text).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).padding(10) } }
+                } else { ScrollView([.horizontal, .vertical]) { Text(text).font(DeskTypography.codeSmall).textSelection(.enabled).padding(10) } }
             } else { ContentUnavailableView("Preview unavailable", systemImage: "doc") }
         }
         .task(id: path + String(revision)) {

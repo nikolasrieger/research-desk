@@ -273,31 +273,30 @@ struct FilePreview: Sendable {
     @Published var loading = false
     @Published var error = ""
     @Published var downloading = false
-    @Published var downloadMessage = ""
-    @Published var downloadedURL: URL?
+    @Published var downloadError = ""
     @Published var uncommittedPaths: Set<String> = []
     private var loadingGit = false
+    private var gitChecked: Date?
+    private var gitRefreshPending = false
+    private var listingCache = DirectoryListingCache()
     private var requestID = UUID()
     private var previewCancellation: PreviewCancellation?
 
     func download(path: String, folder: Bool = false) {
         guard !downloading else { return }
         downloading = true
-        downloadedURL = nil
-        downloadMessage = "Downloading…"
+        downloadError = ""
         let project = project
         Task.detached { [weak self] in
             do {
                 let directory = try FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                let url = try folder ? FileBrowserIO.downloadFolder(project, path: path, directory: directory) : FileBrowserIO.download(project, path: path, directory: directory)
+                _ = try folder ? FileBrowserIO.downloadFolder(project, path: path, directory: directory) : FileBrowserIO.download(project, path: path, directory: directory)
                 await MainActor.run {
                     self?.downloading = false
-                    self?.downloadedURL = url
-                    self?.downloadMessage = "Saved \(url.lastPathComponent) to Downloads"
                 }
             } catch {
                 let message = error.localizedDescription
-                await MainActor.run { self?.downloading = false; self?.downloadMessage = message }
+                await MainActor.run { self?.downloading = false; self?.downloadError = message }
             }
         }
     }
@@ -308,14 +307,21 @@ struct FilePreview: Sendable {
         load(project.path)
     }
 
-    func refreshGitStatus() {
-        guard !loadingGit else { return }
+    func refreshGitStatus(force: Bool = false) {
+        if loadingGit { gitRefreshPending = gitRefreshPending || force; return }
+        if !force, let gitChecked, Date().timeIntervalSince(gitChecked) < 10 { return }
         loadingGit = true
         let project = project
         Task { [weak self] in
             let changes = await Task.detached { FileBrowserIO.uncommittedPaths(project) }.value
-            self?.uncommittedPaths = changes
-            self?.loadingGit = false
+            guard let self else { return }
+            if self.uncommittedPaths != changes { self.uncommittedPaths = changes }
+            self.gitChecked = Date()
+            self.loadingGit = false
+            if self.gitRefreshPending {
+                self.gitRefreshPending = false
+                self.refreshGitStatus(force: true)
+            }
         }
     }
 
@@ -331,16 +337,24 @@ struct FilePreview: Sendable {
         if entry.directory { load(path) } else { show(path: path, name: entry.name) }
     }
 
-    func load(_ path: String) {
+    func invalidateListings() { listingCache.removeAll() }
+
+    func load(_ path: String, force: Bool = false) {
         previewCancellation?.cancel()
         guard FileBrowserIO.containsPath(path, in: project.path) else { return }
-        refreshGitStatus()
+        refreshGitStatus(force: force)
         requestID = UUID()
         let request = requestID
         loading = true
         error = ""
         preview = nil
         selectedPath = nil
+        if !force, let listing = listingCache.value(for: path) {
+            directory = listing.path
+            entries = listing.entries
+            loading = false
+            return
+        }
         let project = self.project
         Task.detached { [weak self] in
             let (listing, failure) = FileBrowserIO.listing(project, path: path)
@@ -349,6 +363,7 @@ struct FilePreview: Sendable {
                 self.loading = false
                 self.error = failure
                 if let listing {
+                    self.listingCache.insert(listing, for: path)
                     self.directory = listing.path
                     self.entries = listing.entries
                 }
@@ -451,7 +466,7 @@ struct FilesPane: View {
                         .font(DeskTypography.controlLabel).lineLimit(1)
                         .filePathHover(fullPath(browser.directory), id: "folder", hovered: $hoveredPathID)
                     Spacer(minLength: 0)
-                    Button { browser.load(browser.directory) } label: { Image(systemName: "arrow.clockwise") }
+                    Button { browser.load(browser.directory, force: true) } label: { Image(systemName: "arrow.clockwise") }
                         .buttonStyle(DeskButtonStyle(compact: true)).help("Refresh files")
                 }
                 TextField("Filter this folder", text: $browser.search)
@@ -481,7 +496,7 @@ struct FilesPane: View {
                     .disabled(browser.downloading)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(DeskStyle.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+                .background(DeskStyle.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: DeskRadius.control))
                 if !gitMessage.isEmpty { Text(gitMessage).font(.caption).textSelection(.enabled) }
                 ScrollView {
                     LazyVStack(spacing: 2) {
@@ -512,11 +527,8 @@ struct FilesPane: View {
                         }
                     }
                 }
-                if !browser.downloadMessage.isEmpty {
-                    Text(browser.downloadMessage).font(.caption).foregroundStyle(DeskStyle.muted).textSelection(.enabled)
-                    if let url = browser.downloadedURL {
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }.buttonStyle(DeskButtonStyle())
-                    }
+                if !browser.downloadError.isEmpty {
+                    DeskErrorBanner(message: browser.downloadError, title: "Download failed", onDismiss: { browser.downloadError = "" })
                 }
                 if browser.loading { ProgressView().controlSize(.small) }
                 if !browser.error.isEmpty { DeskErrorBanner(message: browser.error, title: "Could not load files", onDismiss: { browser.error = "" }) }
@@ -528,7 +540,7 @@ struct FilesPane: View {
         .background(DeskStyle.background)
         .sheet(isPresented: $showingCommit) {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Commit staged changes").font(.headline)
+                Text("Commit staged changes").font(DeskTypography.sheetTitle)
                 TextField("Commit message", text: $commitMessage)
                     .textFieldStyle(DeskFieldStyle())
                 HStack {
@@ -566,8 +578,8 @@ struct FilesPane: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 11).padding(.vertical, 8)
                         .frame(width: width, alignment: .leading)
-                        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DeskStyle.edge))
+                        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+                        .overlay(RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(DeskStyle.edge))
                         .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
                         .offset(x: min(max(8, bounds.minX), max(8, geometry.size.width - width - 12)),
                                 y: max(8, min(bounds.maxY + 5, geometry.size.height - 110)))
@@ -591,7 +603,8 @@ struct FilesPane: View {
             let output = [result.0, result.1].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n")
             gitMessage = output.isEmpty ? (result.2 == 0 ? "Done" : "Git failed (\(result.2)).") : output
             if result.2 == 0 && arguments.first == "commit" { commitMessage = "" }
-            browser.refreshGitStatus()
+            browser.invalidateListings()
+            browser.refreshGitStatus(force: true)
         }
     }
 
@@ -606,13 +619,8 @@ struct FilesPane: View {
                     Text(preview.name).font(.system(size: 13, weight: .semibold)).filePathHover(fullPath(preview.path), id: "preview", hovered: $hoveredPathID)
                     Spacer()
                     if ["md", "markdown"].contains(URL(fileURLWithPath: preview.name).pathExtension.lowercased()) {
-                        Picker("Markdown view", selection: $browser.renderMarkdown) {
-                            Text("Preview").tag(true)
-                            Text("Source").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 150)
+                        DeskSegmented(selection: $browser.renderMarkdown, options: [.init(value: true, title: "Preview"), .init(value: false, title: "Source")])
+                            .frame(width: 170)
                     }
                     FileCopyButton(project: browser.project, path: preview.path)
                     Button { browser.download(path: preview.path) } label: { Label("Download", systemImage: "arrow.down.to.line") }
@@ -630,7 +638,7 @@ struct FilesPane: View {
                 } else if let text = preview.content?.text {
                     if browser.renderMarkdown,
                        ["md", "markdown"].contains(URL(fileURLWithPath: preview.name).pathExtension.lowercased()) {
-                        MarkdownPreview(source: String(text.prefix(300_000)), linksFilePaths: true)
+                        MarkdownPreview(source: String(text.prefix(300_000)), linksFilePaths: true).equatable()
                             .environment(\.openURL, OpenURLAction { url in
                                 let resolved = AgentFileLink.relativeLink(url, document: preview.path, project: browser.project)
                                 guard let path = AgentFileLink.path(resolved, project: browser.project) else { return .systemAction }

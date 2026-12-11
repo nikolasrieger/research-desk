@@ -90,7 +90,14 @@ struct JobHostSnapshot: Codable, Sendable {
     }
 }
 
+private struct JobsPollingKey: Hashable {
+    let hosts: [String]
+    var selection: String? = nil
+    let active: Bool
+}
+
 struct RunningJobsOverview: View {
+    @Environment(\.scenePhase) private var scenePhase
     let projects: [Project]
     let viewportHeight: CGFloat
     let footerSpace: CGFloat
@@ -158,7 +165,7 @@ struct RunningJobsOverview: View {
             runningJobList
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 12))
+        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
         .sheet(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
             if let selection {
                 detail(selection.job, host: selection.host)
@@ -166,19 +173,25 @@ struct RunningJobsOverview: View {
                     .padding(16)
             }
         }
-        .task(id: hosts) {
+        .task(id: JobsPollingKey(hosts: hosts, active: scenePhase == .active)) {
+            guard scenePhase == .active else { model.deactivate(); return }
             token = model.activate()
             while !Task.isCancelled {
-                await model.refresh(hosts: hosts, token: token)
+                if scenePhase == .active { await model.refresh(hosts: hosts, token: token) }
                 do { try await Task.sleep(for: .seconds(10)) } catch { break }
             }
         }
         .onDisappear { model.deactivate() }
-        .task(id: selected) {
+        .task(id: JobsPollingKey(hosts: hosts, selection: selected, active: scenePhase == .active)) {
+            guard scenePhase == .active else { loadingLog = false; return }
             log = ""; logError = ""; logOffset = -1; logInode = ""
             guard let selection, selection.job.log != nil else { return }
             let key = selected
             while !Task.isCancelled {
+                guard scenePhase == .active else {
+                    do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                    continue
+                }
                 loadingLog = true
                 let host = selection.host, id = selection.job.id, offset = logOffset, inode = logInode
                 let result = await Task.detached { Result { try JobsBackend.log(host: host, id: id, offset: offset, inode: inode) } }.value
@@ -219,8 +232,8 @@ struct RunningJobsOverview: View {
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.frame(in: .named("statisticsContent")).minY
         } action: { listTop = $0 }
-        .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: 10))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: DeskRadius.card))
+        .clipShape(RoundedRectangle(cornerRadius: DeskRadius.card))
     }
 
     private func detail(_ job: DeskJob, host: String) -> some View {
@@ -251,9 +264,9 @@ struct RunningJobsOverview: View {
             if !logError.isEmpty { Text(logError).font(.caption).foregroundStyle(DeskStyle.highlight) }
             ScrollView([.vertical, .horizontal]) {
                 Text(job.log == nil ? "No log path registered" : log.isEmpty ? "No output yet" : log)
-                    .font(.system(size: 11, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    .font(DeskTypography.codeSmall).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxHeight: .infinity)
-        }.padding(14).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+        }.padding(14).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.control))
     }
 }
 
@@ -275,7 +288,7 @@ private struct MinimalJobRow: View {
                     Text(JobsModel.duration(job.elapsed(now: context.date)))
                         .font(DeskTypography.code).monospacedDigit().foregroundStyle(DeskStyle.accent)
                         .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 6))
+                        .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: DeskRadius.control))
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 11)
@@ -289,6 +302,7 @@ private struct MinimalJobRow: View {
 }
 
 struct JobsPane: View {
+    @Environment(\.scenePhase) private var scenePhase
     let project: Project
     @StateObject private var model: JobsModel
     init(project: Project) {
@@ -320,7 +334,7 @@ struct JobsPane: View {
                 Circle().fill(model.snapshots[project.host]?.error.isEmpty == false ? DeskStyle.highlight : model.snapshots[project.host]?.checked == nil ? DeskStyle.muted : DeskStyle.running.opacity(0.7))
                     .frame(width: 5, height: 5)
                 Text(project.isRemote ? project.host : "This Mac")
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(DeskStyle.muted)
+                    .font(DeskTypography.controlLabel).foregroundStyle(DeskStyle.muted)
                 Spacer()
                 if model.refreshing { ProgressView().controlSize(.mini).scaleEffect(0.8) }
                 Menu {
@@ -344,7 +358,7 @@ struct JobsPane: View {
                 Button { adding = true } label: {
                     Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
                         .frame(width: 26, height: 26)
-                        .background(DeskStyle.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                        .background(DeskStyle.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: DeskRadius.control))
                 }.buttonStyle(.plain).foregroundStyle(DeskStyle.accent)
                     .help("Add job").accessibilityLabel("Add job")
             }.padding(.horizontal, 4)
@@ -371,19 +385,25 @@ struct JobsPane: View {
                     .padding(16)
             }
         }
-        .task(id: project) {
+        .task(id: JobsPollingKey(hosts: hosts, selection: project.path, active: scenePhase == .active)) {
+            guard scenePhase == .active else { model.deactivate(); return }
             token = model.activate()
             while !Task.isCancelled {
-                await model.refresh(hosts: hosts, token: token, project: project.path)
+                if scenePhase == .active { await model.refresh(hosts: hosts, token: token, project: project.path) }
                 do { try await Task.sleep(for: .seconds(10)) } catch { break }
             }
         }
         .onDisappear { model.deactivate() }
-        .task(id: selected) {
+        .task(id: JobsPollingKey(hosts: hosts, selection: selected, active: scenePhase == .active)) {
+            guard scenePhase == .active else { loadingLog = false; return }
             log = ""; logError = ""; logOffset = -1; logInode = ""
             guard let selection, selection.job.log != nil else { return }
             let key = selected
             while !Task.isCancelled {
+                guard scenePhase == .active else {
+                    do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                    continue
+                }
                 loadingLog = true
                 let host = selection.host, id = selection.job.id, offset = logOffset, inode = logInode
                 let result = await Task.detached { Result { try JobsBackend.log(host: host, id: id, offset: offset, inode: inode) } }.value
@@ -411,14 +431,14 @@ struct JobsPane: View {
                 } label: {
                     Label("Offline · cached results", systemImage: "wifi.slash")
                         .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
-                }.padding(10).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+                }.padding(10).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.control))
             }
             if jobs.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: search.isEmpty ? "tray" : "magnifyingglass")
                         .font(.system(size: 25, weight: .ultraLight)).foregroundStyle(DeskStyle.muted.opacity(0.5))
                     Text(search.isEmpty ? "A little breathing room." : "No matches")
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(DeskStyle.accent.opacity(0.8))
+                        .font(DeskTypography.label).foregroundStyle(DeskStyle.accent.opacity(0.8))
                     Text(search.isEmpty ? "Your project’s jobs will appear here." : "Try another name or status.")
                         .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                 }.frame(maxWidth: .infinity).padding(.vertical, 64)
@@ -469,9 +489,9 @@ struct JobsPane: View {
             if !logError.isEmpty { Text(logError).font(.caption).foregroundStyle(DeskStyle.highlight) }
             ScrollView([.vertical, .horizontal]) {
                 Text(job.log == nil ? "No log path registered" : log.isEmpty ? "No output yet" : log)
-                    .font(.system(size: 11, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    .font(DeskTypography.codeSmall).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxHeight: .infinity)
-        }.padding(14).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+        }.padding(14).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.control))
     }
 }
 
@@ -511,9 +531,9 @@ private struct ProjectJobRow: View {
                 Image(systemName: "chevron.right").font(.system(size: 8, weight: .medium))
                     .foregroundStyle(DeskStyle.muted).opacity(hovered ? 1 : 0).padding(.top, 4)
             }.padding(.horizontal, 10).padding(.vertical, 12)
-                .background(hovered ? DeskStyle.raised : running ? tint.opacity(0.07) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                .background(hovered ? DeskStyle.raised : running ? tint.opacity(0.07) : Color.clear, in: RoundedRectangle(cornerRadius: DeskRadius.control))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 9).strokeBorder(running ? tint.opacity(0.22) : .clear, lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(running ? tint.opacity(0.22) : .clear, lineWidth: 0.5)
                 }
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovered = $0 }
@@ -537,7 +557,7 @@ struct AddJobPane: View {
     private var project: Project? { projects.first { $0.id == projectID } }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Add job").font(.title2)
+            Text("Add job").font(DeskTypography.sheetTitle)
             if projects.count > 1 {
                 Picker("Workspace", selection: $projectID) {
                     Text("Choose workspace").tag(nil as UUID?)
@@ -547,11 +567,7 @@ struct AddJobPane: View {
                 Text(project.name + " · " + (project.isRemote ? project.host : "This Mac"))
                     .font(.caption).foregroundStyle(DeskStyle.muted)
             }
-            Picker("Track", selection: $kind) {
-                Text("Launch shell command").tag("shell")
-                Text("Existing process").tag("process")
-                Text("Slurm job").tag("slurm")
-            }
+            DeskSegmented(selection: $kind, options: [.init(value: "shell", title: "Shell command"), .init(value: "process", title: "Process"), .init(value: "slurm", title: "Slurm job")])
             TextField("Job name / purpose", text: $name)
             if kind == "shell" {
                 Text("Runs on the workspace host, independently of the app. Use Slurm for compute work on a cluster.").font(.caption).foregroundStyle(DeskStyle.muted)

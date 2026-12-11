@@ -13,9 +13,9 @@ struct ArchivedWorkspacesPane: View {
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(DeskStyle.accent)
                     .frame(width: 42, height: 42)
-                    .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 12))
+                    .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: DeskRadius.card))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("Archived workspaces").font(.system(size: 19, weight: .medium))
+                    Text("Archived workspaces").font(DeskTypography.sheetTitle)
                     Text("Select workspaces to restore or remove.")
                         .font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
                 }
@@ -48,7 +48,7 @@ struct ArchivedWorkspacesPane: View {
                                         .font(.system(size: 14))
                                         .foregroundStyle(DeskStyle.muted)
                                         .frame(width: 32, height: 32)
-                                        .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 8))
+                                        .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: DeskRadius.control))
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(project.name).font(DeskTypography.controlLabel).foregroundStyle(DeskStyle.accent)
                                         Text(project.isRemote ? project.host + ":" + project.path : project.path)
@@ -63,12 +63,12 @@ struct ArchivedWorkspacesPane: View {
                                 .padding(.horizontal, 12).padding(.vertical, 10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(selected ? DeskStyle.highlight.opacity(0.12) : DeskStyle.surface,
-                                            in: RoundedRectangle(cornerRadius: 10))
+                                            in: RoundedRectangle(cornerRadius: DeskRadius.card))
                                 .overlay {
-                                    RoundedRectangle(cornerRadius: 10)
+                                    RoundedRectangle(cornerRadius: DeskRadius.card)
                                         .strokeBorder(selected ? DeskStyle.highlight.opacity(0.4) : DeskStyle.edge, lineWidth: 0.5)
                                 }
-                                .contentShape(RoundedRectangle(cornerRadius: 10))
+                                .contentShape(RoundedRectangle(cornerRadius: DeskRadius.card))
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(project.name)

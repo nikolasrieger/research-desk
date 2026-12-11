@@ -399,7 +399,7 @@ struct StatisticsPane: View {
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(DeskStyle.highlight)
                                 .frame(width: 29, height: 29)
-                                .background(DeskStyle.highlight.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+                                .background(DeskStyle.highlight.opacity(0.13), in: RoundedRectangle(cornerRadius: DeskRadius.control))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("PROJECT").font(.system(size: 9, weight: .semibold)).tracking(0.7)
                                     .foregroundStyle(DeskStyle.muted)
@@ -412,14 +412,14 @@ struct StatisticsPane: View {
                         }
                         .foregroundStyle(DeskStyle.accent).padding(.horizontal, 10).padding(.vertical, 7)
                         .frame(minWidth: 155, maxWidth: 230)
-                        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 11))
-                        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(DeskStyle.edge, lineWidth: 1))
+                        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
+                        .overlay(RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1))
                     }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
                         .help("Filter statistics by project")
                     Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
                         .buttonStyle(DeskButtonStyle(compact: true)).disabled(loading).help("Refresh job and token statistics")
                 }
-                HStack(spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 16)], spacing: 16) {
                     card("Jobs submitted", value: totalJobs.formatted(), detail: "Registered jobs", index: 0)
                     card("Compute time", value: String(format: "%.1f h", hours), detail: "Elapsed job hours", index: 1)
                     card("Time spent", value: String(format: "%.1f h", selectedHours), detail: "Time spent working on your projects, including while the app is unfocused", index: 2)
@@ -443,7 +443,7 @@ struct StatisticsPane: View {
                         Spacer()
 
                     }.font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
-                }.padding(20).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 12))
+                }.padding(20).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
                 metricDetails(viewportHeight: viewport.size.height)
                 VStack(alignment: .leading, spacing: 22) {
                     if let day = shownDay {
@@ -481,7 +481,7 @@ struct StatisticsPane: View {
     private func card(_ title: String, value: String, detail: String, index: Int) -> some View {
         Button { metric = index } label: {
             VStack(alignment: .leading, spacing: 10) {
-                Text(title).font(.system(size: 11, weight: .medium))
+                Text(title).font(DeskTypography.controlLabel)
                     .foregroundStyle(metric == index ? DeskStyle.accent : DeskStyle.muted)
                 Text(value).font(.system(size: 34, weight: .light)).tracking(-1).monospacedDigit()
                     .foregroundStyle(DeskStyle.accent)
@@ -547,7 +547,7 @@ struct StatisticsPane: View {
             content()
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 12))
+        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
     }
 
     private var computeSwitch: some View {
@@ -556,7 +556,7 @@ struct StatisticsPane: View {
             computeSwitchButton("By hour", icon: "clock", hourly: true)
         }
         .padding(3)
-        .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: 9))
+        .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: DeskRadius.control))
     }
 
     private func computeSwitchButton(_ title: String, icon: String, hourly: Bool) -> some View {
@@ -566,7 +566,7 @@ struct StatisticsPane: View {
                 .font(DeskTypography.controlLabel)
                 .foregroundStyle(selected ? DeskStyle.accent : DeskStyle.muted)
                 .padding(.horizontal, 9).padding(.vertical, 6)
-                .background(selected ? DeskStyle.raised : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                .background(selected ? DeskStyle.raised : Color.clear, in: RoundedRectangle(cornerRadius: DeskRadius.control))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -578,7 +578,7 @@ struct StatisticsPane: View {
             Text(value).font(DeskTypography.detailTitle).monospacedDigit()
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: 8))
+        .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: DeskRadius.control))
     }
 
     private func hourlyCard(_ title: String, compute: Bool) -> some View {

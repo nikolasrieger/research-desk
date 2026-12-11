@@ -8,6 +8,21 @@ final class FileClipboardTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
     }
+    func testTextCopiesFullContentsWhileHTMLAndBinaryRemainFiles() throws {
+        let root = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let project = Project(name: "Fixture", path: root.path)
+        let cache = root.appendingPathComponent("clipboard")
+        let source = root.appendingPathComponent("notes.md")
+        let text = "First line\n" + String(repeating: "long text ", count: 40_000) + "end"
+        try text.write(to: source, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try FileClipboard.prepare(project: project, path: source.path, root: cache).text, text)
+        let html = root.appendingPathComponent("page.html")
+        try "<p>Hello</p>".write(to: html, atomically: true, encoding: .utf8)
+        XCTAssertNil(try FileClipboard.prepare(project: project, path: html.path, root: cache).text)
+        let binary = root.appendingPathComponent("data.bin")
+        try Data([0, 65, 66]).write(to: binary)
+        XCTAssertNil(try FileClipboard.prepare(project: project, path: binary.path, root: cache).text)
+    }
     @MainActor
     func testImageClipboardContainsOriginalImageAndDurableFile() throws {
         let root = try fixture(); defer { try? FileManager.default.removeItem(at: root) }

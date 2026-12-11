@@ -87,6 +87,6 @@ struct ClaudeQuestionCard: View {
                 }.buttonStyle(DeskButtonStyle(prominent: true, compact: true))
                     .disabled(questions.contains { answer($0).isEmpty })
             }
-        }.padding(12).background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 8))
+        }.padding(12).background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: DeskRadius.control))
     }
 }

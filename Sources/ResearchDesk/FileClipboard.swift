@@ -8,6 +8,7 @@ struct ClipboardFile: Sendable {
     let imageData: Data?
     let imageType: String?
     let tiff: Data?
+    let text: String?
 }
 
 enum FileClipboard {
@@ -44,15 +45,32 @@ enum FileClipboard {
                 original = data; type = fileType.identifier
                 tiff = NSImage(data: data)?.tiffRepresentation
             }
-            return ClipboardFile(url: url, imageData: original, imageType: type, tiff: tiff)
+            let text = clipboardText(at: url)
+            return ClipboardFile(url: url, imageData: original, imageType: type, tiff: tiff, text: text)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
     }
 
+    static func clipboardText(at url: URL) -> String? {
+        let ext = url.pathExtension.lowercased()
+        if ["html", "htm"].contains(ext) { return nil }
+        if let type = UTType(filenameExtension: ext), type.conforms(to: .image) || type.conforms(to: .pdf) || type.conforms(to: .movie) { return nil }
+        guard let data = try? Data(contentsOf: url), !data.contains(0),
+              let text = String(data: data, encoding: .utf8),
+              !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && ![9, 10, 13].contains($0.value) }) else { return nil }
+        return text
+    }
+
     @MainActor static func write(_ file: ClipboardFile, to pasteboard: NSPasteboard = .general) throws {
         let item = NSPasteboardItem()
+        if let text = file.text {
+            item.setString(text, forType: .string)
+            pasteboard.clearContents()
+            guard pasteboard.writeObjects([item]) else { throw ResearchError.message("Could not write the text to the clipboard.") }
+            return
+        }
         item.setString(file.url.absoluteString, forType: .fileURL)
         if let data = file.imageData, let type = file.imageType {
             item.setData(data, forType: NSPasteboard.PasteboardType(type))
@@ -90,11 +108,11 @@ struct FileCopyButton: View {
             else { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
         }
         .buttonStyle(DeskButtonStyle(compact: true)).disabled(copying)
-        .help(copying ? "Preparing file…" : copied ? "Copied" : "Copy file or image to clipboard")
-        .accessibilityLabel(copied ? "Copied file" : "Copy file or image")
+        .help(copying ? "Preparing copy…" : copied ? "Copied" : "Copy text, file, or image to clipboard")
+        .accessibilityLabel(copied ? "Copied" : "Copy text, file, or image")
         .popover(isPresented: $showError) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Could not copy file").font(.headline)
+                Text("Could not copy file").font(DeskTypography.sheetTitle)
                 Text(error).font(.caption).textSelection(.enabled)
             }.padding(16).frame(maxWidth: 340)
         }

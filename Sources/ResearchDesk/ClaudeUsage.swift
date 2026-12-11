@@ -55,19 +55,23 @@ struct AgentUsageBar: Identifiable, Sendable {
 struct AgentUsageResult: Sendable {
     let bars: [AgentUsageBar]
     let date: Date
-    let note: String
 }
 
 enum AgentUsageReader {
     static func read(_ provider: String) throws -> AgentUsageResult {
         if provider == "claude" {
+            guard let executable = AgentLocator.executable("claude") else {
+                throw ResearchError.message("claude was not found on this Mac.")
+            }
+            let output = Command.run(executable, ["-p", "/usage"], timeout: 45, maxOutput: 200_000)
+            if output.2 == 0, let live = parseClaudeText(output.0) { return AgentUsageResult(bars: live, date: Date()) }
             guard let cached = ClaudeUsageReading.localCache() else {
-                throw ResearchError.message("No cached Claude usage is available. Open Claude Code and run /usage first.")
+                throw ResearchError.message("Could not read Claude usage. Open Claude Code and run /usage.")
             }
             let bars = [("Current session", cached.session), ("Weekly · all models", cached.weekly)].compactMap { label, window in
                 window.map { AgentUsageBar(id: label, used: $0.used, reset: $0.resetsAt) }
             }
-            return AgentUsageResult(bars: bars, date: cached.date, note: "Cached by Claude Code. Run /usage in Claude to update it.")
+            return AgentUsageResult(bars: bars, date: cached.date)
         }
         guard let executable = AgentLocator.executable(provider) else {
             throw ResearchError.message((provider == "gemini" ? "agy" : provider) + " was not found on this Mac.")
@@ -82,7 +86,47 @@ enum AgentUsageReader {
         guard let data = output.0.data(using: .utf8) else { throw ResearchError.message("Invalid usage response.") }
         let bars = try provider == "gemini" ? parseAntigravity(data) : parseCodex(data)
         guard !bars.isEmpty else { throw ResearchError.message("The CLI did not report any usage limits for this account.") }
-        return AgentUsageResult(bars: bars, date: Date(), note: "Reported by the local CLI account.")
+        return AgentUsageResult(bars: bars, date: Date())
+    }
+    /// Parses the text printed by `claude -p /usage`.
+    static func parseClaudeText(_ text: String, now: Date = Date()) -> [AgentUsageBar]? {
+        guard let regex = try? NSRegularExpression(pattern: #"^(Current session|Current week \(all models\)):\s*([0-9.]+)%\s*used(?:\s*·\s*resets\s+([^(]+?)\s*(?:\(([^)]+)\))?)?\s*$"#) else { return nil }
+        var bars: [AgentUsageBar] = []
+        for line in text.split(whereSeparator: \.isNewline).map(String.init) {
+            let range = NSRange(line.startIndex..., in: line)
+            guard let match = regex.firstMatch(in: line, range: range), let used = Double(capture(line, match, 2) ?? "") else { continue }
+            let label = capture(line, match, 1) == "Current session" ? "Current session" : "Weekly · all models"
+            let reset = capture(line, match, 3).flatMap { parseReset($0, zone: capture(line, match, 4), now: now) }
+            bars.append(AgentUsageBar(id: label, used: min(100, max(0, used)), reset: reset))
+        }
+        return bars.isEmpty ? nil : bars
+    }
+    private static func capture(_ line: String, _ match: NSTextCheckingResult, _ index: Int) -> String? {
+        guard match.range(at: index).location != NSNotFound, let range = Range(match.range(at: index), in: line) else { return nil }
+        return String(line[range])
+    }
+    static func parseReset(_ text: String, zone: String?, now: Date) -> Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone.flatMap { TimeZone(identifier: $0) } ?? .current
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = calendar.timeZone
+        let cleaned = text.trimmingCharacters(in: .whitespaces).uppercased()
+        for format in ["MMM d 'AT' h:mma", "MMM d 'AT' ha", "h:mma", "ha"] {
+            formatter.dateFormat = format
+            guard let parsed = formatter.date(from: cleaned) else { continue }
+            let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: parsed)
+            let hasDay = format.hasPrefix("MMM")
+            var target = calendar.dateComponents([.year, .month, .day], from: now)
+            if hasDay { target.month = parts.month; target.day = parts.day }
+            target.hour = parts.hour; target.minute = parts.minute
+            guard var date = calendar.date(from: target) else { return nil }
+            if date < now.addingTimeInterval(-3600) {
+                date = calendar.date(byAdding: hasDay ? .year : .day, value: 1, to: date) ?? date
+            }
+            return date
+        }
+        return nil
     }
     static func parseAntigravity(_ data: Data) throws -> [AgentUsageBar] {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -140,46 +184,56 @@ struct ClaudeUsagePane: View {
     @State private var loading = false
     @State private var requestID = UUID()
 
+    private static let providers: [DeskSegmented<String>.Option] = [
+        .init(value: "claude", title: "Claude", symbol: "sparkle"),
+        .init(value: "codex", title: "Codex", symbol: "chevron.left.forwardslash.chevron.right"),
+        .init(value: "gemini", title: "Antigravity", symbol: "orbit")
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                Text("Agent usage").font(.title2)
-                Spacer()
+            DeskSheetHeader(title: "Agent usage", dismiss: { dismiss() }) {
                 if loading { ProgressView().controlSize(.small) }
-                Button { refresh() } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Refresh usage").accessibilityLabel("Refresh usage").disabled(loading)
-                Button { dismiss() } label: { Image(systemName: "xmark") }
-                    .help("Close").accessibilityLabel("Close")
+                DeskIconButton(symbol: "arrow.clockwise", label: "Refresh usage") { refresh() }.disabled(loading)
             }
-            Picker("Provider", selection: $provider) {
-                Text("Claude").tag("claude")
-                Text("Codex").tag("codex")
-                Text("Antigravity").tag("gemini")
-            }.pickerStyle(.segmented).labelsHidden()
-            if let result {
-                ForEach(result.bars) { bar in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(bar.id).font(.system(size: 13, weight: .medium))
-                            Spacer()
-                            Text("\(Int((100 - bar.used).rounded()))% remaining").foregroundStyle(DeskStyle.muted)
+            DeskSegmented(selection: $provider, options: Self.providers)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
+                    if let result {
+                        ForEach(result.bars) { bar in usageCard(bar) }
+                    } else if loading {
+                        ForEach(0..<2, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: DeskRadius.card, style: .continuous).fill(Color.white.opacity(0.035)).frame(height: 92)
                         }
-                        ProgressView(value: bar.used, total: 100).tint(bar.used >= 90 ? .orange : DeskStyle.accent)
-                            .accessibilityLabel(bar.id).accessibilityValue("\(Int(bar.used.rounded())) percent used")
-                        HStack {
-                            Text("\(Int(bar.used.rounded()))% used")
-                            Spacer()
-                            if let reset = bar.reset { Text("Resets \(reset.formatted(date: .abbreviated, time: .shortened))") }
-                        }.font(.caption).foregroundStyle(DeskStyle.muted)
-                    }
-                }
-            } else if !loading && error.isEmpty { Text("No usage available.").foregroundStyle(DeskStyle.muted) }
-            if !error.isEmpty { DeskErrorBanner(message: error, title: "Could not read usage") }
-            Spacer(minLength: 0)
-        }.padding(24).frame(width: 520).frame(minHeight: 340).background(DeskStyle.background)
+                    } else if error.isEmpty { Text("No usage available.").foregroundStyle(DeskStyle.muted) }
+                    if !error.isEmpty { DeskErrorBanner(message: error, title: "Could not read usage") }
+                }.animation(.easeOut(duration: 0.25), value: result?.bars.count)
+            }
+        }.padding(26).frame(width: 540, height: 560).background(DeskStyle.background)
             .onAppear { refresh() }
             .onChange(of: provider) { _, _ in refresh() }
     }
+
+    private func usageCard(_ bar: AgentUsageBar) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(bar.id).font(DeskTypography.label).foregroundStyle(DeskStyle.muted)
+                Spacer()
+                Text("\(Int((100 - bar.used).rounded()))%").font(DeskTypography.metric).foregroundStyle(DeskStyle.accent)
+                Text("left").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+            }
+            DeskMeter(fraction: bar.used / 100)
+                .accessibilityElement().accessibilityLabel(bar.id).accessibilityValue("\(Int(bar.used.rounded())) percent used")
+            HStack {
+                Text("\(Int(bar.used.rounded()))% used")
+                Spacer()
+                if let reset = bar.reset { Label("Resets \(reset.formatted(date: .abbreviated, time: .shortened))", systemImage: "clock") }
+            }.font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+        }
+        .deskCard()
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+
     private func refresh() {
         let id = UUID(); requestID = id
         let selected = provider

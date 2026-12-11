@@ -8,11 +8,10 @@ An early native macOS workspace for local and SSH research repositories.
 swift run --disable-sandbox
 ```
 
-Or open `dist/ResearchDesk.app` in Finder. The app requires macOS 14 or newer.
+Or open `/Applications/Research Desk.app` in Finder. The app requires macOS 14 or newer.
 
 Add local Git directories with **Local**, or choose a named connection from `~/.ssh/config` with **SSH**. `Include` files are read as well. After selecting a host, **Browse…** lists remote folders and files and lets you choose a project folder. The browser uses Python 3 on the remote machine. Remote status uses your existing SSH configuration, requires a known host, and never prompts for credentials in the app. It executes read-only Git commands.
 
-**PaperDaily** is pinned above the project list. It includes **Files**, **Claude console**, **Papers**, **Artifacts**, **Notes**, and **Terminal** tabs. The console runs Claude Code locally in the paper-app repository, so you can give it arXiv links or paper paths and steer the work directly. Use **Choose repo…** if the repository has moved. Install the `claude` CLI locally to use this console.
 
 **Agent console** runs Codex or Claude in an embedded terminal. Sessions remain live when you switch project views, and each project can have one active session. The CLI must be installed on the machine where it runs. Local Codex discovery includes the VS Code extension binary; that bundled version starts with `--no-daemon`. Install the `claude` CLI separately before starting a local Claude session. Agent permission prompts appear inside the terminal and remain under your control.
 
@@ -36,10 +35,10 @@ For an optimized packaged build:
 
 ```sh
 swift build -c release --disable-sandbox
-cp .build/release/ResearchDesk dist/ResearchDesk.app/Contents/MacOS/ResearchDesk
-rm -rf dist/ResearchDesk.app/Contents/Resources/ResearchDesk_ResearchDesk.bundle
-cp -R .build/release/ResearchDesk_ResearchDesk.bundle dist/ResearchDesk.app/Contents/Resources/
-codesign --force --sign - dist/ResearchDesk.app
+cp .build/release/ResearchDesk "/Applications/Research Desk.app"/Contents/MacOS/ResearchDesk
+rm -rf "/Applications/Research Desk.app"/Contents/Resources/ResearchDesk_ResearchDesk.bundle
+cp -R .build/release/ResearchDesk_ResearchDesk.bundle "/Applications/Research Desk.app"/Contents/Resources/
+codesign --force --sign - "/Applications/Research Desk.app"
 ```
 
 Claude consoles support mouse-wheel and trackpad scrolling, with up/down page controls in the console header. Normal terminal output retains up to 20,000 lines. Interactive applications that enable mouse reporting receive wheel events; full-screen applications without mouse reporting receive page keys. Shift-scroll accesses terminal scrollback instead of sending wheel events when mouse reporting is active.
@@ -59,7 +58,7 @@ In **Notes → Preview**, click an image to open the detail viewer. Use +/− or
 
 ### Message-based agent console
 
-Run `tools/build_debug_brief.sh`, then open `dist/ResearchDeskDebug.app`. This separate app has its own bundle identifier, preferences, and `ResearchDeskDebug` workspace storage, initially seeded from the normal workspace list. It does not replace `dist/ResearchDesk.app`.
+Run `tools/build_debug_brief.sh`, then open `dist/ResearchDeskDebug.app`. This separate app has its own bundle identifier, preferences, and `ResearchDeskDebug` workspace storage, initially seeded from the normal workspace list. It does not replace `/Applications/Research Desk.app`.
 
 The project **Agent console** uses the message-based view in both release and debug builds. The other views retain their existing UI. This console currently supports Claude Code, locally or over SSH, using the existing CLI installation and login on that machine. Send instructions, browse final Markdown responses, inspect live tool activity, and approve or decline requested tool actions. **Resume** loads recent saved final responses (up to the last 8 MB / 40 responses); new responses stay in memory for this debug run and also in Claude's own saved session. Intermediate messages are excluded from the response viewer.
 
@@ -100,7 +99,7 @@ Default and a custom model ID can be selected before the first message. The CLI'
 sandbox and approval configuration is preserved, with supported approval prompts
 shown in Progress. Reload reconnects to the saved thread on the next instruction.
 
-**Settings → Usage** shows local account usage as progress bars. Codex is queried through its local app server and Antigravity through `agy usage`. Claude shows the most recent usage cached by Claude Code; run `/usage` in Claude Code to update that cache. Refresh reads the selected provider again. These accounts can differ from accounts on SSH hosts. The usage pane does not read credentials directly. The separate Overnight Sessions worker remains Claude-specific and has its own quota checks.
+**Settings → Usage** shows local account usage as progress bars. Codex is queried through its local app server and Antigravity through `agy usage`. For Claude, refresh asks the local Claude Code CLI to run `/usage` and reads its cache. The pane shows the cache timestamp and, if the automatic refresh does not succeed, you can run `/usage` in Claude Code yourself. These accounts can differ from accounts on SSH hosts. The usage pane does not read credentials directly. The separate Overnight Sessions worker remains Claude-specific and has its own quota checks.
 
 The context meter in the message console has a **Compact** button for Claude and Codex. It summarizes older context in the same conversation using the agent's native compaction command. Your draft, attachments, and displayed replies remain available. Compaction is disabled during requests, history loading, model changes, and interrupted turns. After a confirmed compaction, the old token count is cleared; **Compacted · awaiting usage** appears until the agent reports updated active-context usage. This is separate from cumulative billing usage. Stop can close a compaction request's connection; an unavailable compaction command is reported as an error.
 
@@ -138,7 +137,7 @@ Code blocks in rendered agent responses have a copy icon in the upper-right corn
 
 Choose **Statistics** in the sidebar for a yearly contribution calendar. Select a metric to color it by **Jobs submitted**, **Compute time**, or **Time spent**. Filter by project, browse years, and click a day for its totals. Jobs are counted on their submission day (the scheduler's original submission date when available). Compute time is elapsed job hours, without multiplying by GPU or CPU count; GPU/CPU attribution uses Slurm allocation metadata or an explicit `usesGPU` field on a registered job. Missing attribution is shown as **Unclassified**, rather than assumed CPU usage. Concurrent job durations are summed.
 
-Time spent records how long a project is selected in the sidebar while Research Desk is running, including when the app is unfocused or minimized. Switching to Statistics, Research ideas, or PaperDaily stops that project's timer. Closing the window/app and system sleep are excluded. Tracking begins with this version; earlier selection time cannot be reconstructed. Time is split across local calendar days, including daylight-saving transitions. A lightweight checkpoint runs about once a minute, with selection changes and normal termination also saved; an abrupt crash can lose the latest uncheckpointed minute. Persistence runs on a utility queue.
+Time spent records how long a project is selected in the sidebar while Research Desk is running, including when the app is unfocused or minimized. Switching to Statistics, or Research ideas stops that project's timer. Closing the window/app and system sleep are excluded. Tracking begins with this version; earlier selection time cannot be reconstructed. Time is split across local calendar days, including daylight-saving transitions. A lightweight checkpoint runs about once a minute, with selection changes and normal termination also saved; an abrupt crash can lose the latest uncheckpointed minute. Persistence runs on a utility queue.
 
 Statistics do not start an LLM or a background SSH poller. The view reads cached aggregates immediately, refreshes registered jobs once when opened (at most four hosts concurrently), and offers a manual refresh. Project filters and calendar changes use local data. Existing Jobs-tab observations feed the same persistent ledger; manually or automatically hidden jobs remain in statistical history. Each host refresh initially imports the latest 1,000 registered records, then observed records are retained locally in `statistics.json` alongside workspace storage. This is registered-job coverage, not a discovery scan of every process or cluster job.
 

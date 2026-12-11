@@ -8,11 +8,11 @@ mkdir -p dist/ResearchDeskDebug.app/Contents/MacOS dist/ResearchDeskDebug.app/Co
 cp .build/debug/ResearchDesk dist/ResearchDeskDebug.app/Contents/MacOS/ResearchDesk
 rm -rf dist/ResearchDeskDebug.app/Contents/Resources/ResearchDesk_ResearchDesk.bundle
 cp -R .build/debug/ResearchDesk_ResearchDesk.bundle dist/ResearchDeskDebug.app/Contents/Resources/
-cp dist/ResearchDesk.app/Contents/Resources/ResearchDesk.icns dist/ResearchDeskDebug.app/Contents/Resources/ResearchDesk.icns
+cp "/Applications/Research Desk.app"/Contents/Resources/ResearchDesk.icns dist/ResearchDeskDebug.app/Contents/Resources/ResearchDesk.icns
 python3 - <<'PY'
 import plistlib
 from pathlib import Path
-source = Path('dist/ResearchDesk.app/Contents/Info.plist')
+source = Path('/Applications/Research Desk.app/Contents/Info.plist')
 info = plistlib.loads(source.read_bytes())
 info['CFBundleIdentifier'] = 'com.nrieger.researchdesk.debug'
 info['CFBundleName'] = 'Research Desk Debug'

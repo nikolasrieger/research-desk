@@ -111,7 +111,7 @@ struct ResearchIdeasPane: View {
                 Image(systemName: "plus").foregroundStyle(DeskStyle.muted)
                 TextField("Idea title…", text: $draft).textFieldStyle(.plain).lineLimit(1).onSubmit(addIdea)
                 Button("Add", action: addIdea).disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding(12).background(DeskStyle.sidebar, in: RoundedRectangle(cornerRadius: 10))
+            }.padding(12).background(DeskStyle.sidebar, in: RoundedRectangle(cornerRadius: DeskRadius.card))
             ScrollView {
                 LazyVStack(spacing: 6) {
                     ForEach(ideas) { idea in
@@ -155,7 +155,7 @@ struct ResearchIdeasPane: View {
                                     }
                                 }.padding(.horizontal, 14).padding(.bottom, 14)
                             }
-                        }.background(DeskStyle.sidebar.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                        }.background(DeskStyle.sidebar.opacity(0.65), in: RoundedRectangle(cornerRadius: DeskRadius.card))
                     }
                 }
 
@@ -186,11 +186,13 @@ struct ResearchIdeasPane: View {
                         }
                         HStack {
                             TextField("Parent folder", text: field(\.parent)).textFieldStyle(DeskFieldStyle())
-                            if ideas[index].host.isEmpty {
-                                Button("Choose…") {
-                                    let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
-                                    if panel.runModal() == .OK, let path = panel.url?.path { field(\.parent).wrappedValue = path }
-                                }
+                            Button("Choose…") {
+                                let panel = DeskOpenPanel()
+                                panel.host = ideas[index].host
+                                panel.message = "Choose parent folder"
+                                panel.canChooseFiles = false; panel.canChooseDirectories = true
+                                panel.initialPath = ideas[index].parent
+                                if panel.runModal() == .OK, let path = panel.url?.path { field(\.parent).wrappedValue = path }
                             }
                         }
                         TextField("New folder name", text: field(\.folder)).textFieldStyle(DeskFieldStyle())
@@ -200,7 +202,7 @@ struct ResearchIdeasPane: View {
                             Button("Create project") { create(ideas[index]) }
                                 .buttonStyle(DeskButtonStyle(prominent: true)).disabled(busy || ideas[index].folder.isEmpty)
                         }
-                    }.padding(16).background(DeskStyle.sidebar, in: RoundedRectangle(cornerRadius: 12))
+                    }.padding(16).background(DeskStyle.sidebar, in: RoundedRectangle(cornerRadius: DeskRadius.card))
 
                         if !error.isEmpty { DeskErrorBanner(message: error, title: "Could not create project") }
                         HStack { Spacer(); Button("Cancel") { showSetup = false }.disabled(busy) }

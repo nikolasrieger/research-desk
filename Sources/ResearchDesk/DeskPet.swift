@@ -49,6 +49,8 @@ struct DeskPetView: View {
     let pet: DeskPet
     let isWorking: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    private var sceneActive: Bool { scenePhase == .active }
     @State private var petImage: NSImage?
     @State private var sippingImage: NSImage?
     @State private var reactionStarted: Date?
@@ -61,7 +63,7 @@ struct DeskPetView: View {
     var body: some View {
         GeometryReader { geometry in
             let travel = max(0, (geometry.size.width - Self.petWidth) / 2 - 8)
-            TimelineView(.animation(paused: reduceMotion)) { timeline in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || !sceneActive)) { timeline in
                 let time = timeline.date.timeIntervalSinceReferenceDate
                 let elapsed = reactionStarted.map { timeline.date.timeIntervalSince($0) }
                 DeskPetStage(

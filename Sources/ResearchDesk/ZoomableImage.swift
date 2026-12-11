@@ -25,7 +25,7 @@ struct DeskZoomableImage: View {
                     Button { scale = ImageZoom.clamped(base / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
                         .help("Zoom out").accessibilityLabel("Zoom out")
                     Text("\(Int(current * 100))%")
-                        .font(.system(size: 11, design: .monospaced)).monospacedDigit().frame(minWidth: 45)
+                        .font(DeskTypography.codeSmall).monospacedDigit().frame(minWidth: 45)
                     Button { scale = ImageZoom.clamped(base * 1.25) } label: { Image(systemName: "plus.magnifyingglass") }
                         .help("Zoom in").accessibilityLabel("Zoom in")
                     Spacer()

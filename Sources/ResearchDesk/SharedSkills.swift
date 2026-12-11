@@ -199,13 +199,13 @@ struct SharedSkillsPane: View {
                                     if isSelected { Image(systemName: "checkmark").foregroundStyle(DeskStyle.highlight) }
                                 }
                                 .padding(9).contentShape(Rectangle())
-                                .background(isSelected ? DeskStyle.highlight.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                                .background(isSelected ? DeskStyle.highlight.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: DeskRadius.control))
                             }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }.padding(5)
                 }
                 .frame(maxHeight: .infinity)
-                .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 10))
+                .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
                 if let skill = selected {
                     DisclosureGroup("Preview instructions", isExpanded: $preview) {
                         ScrollView {
@@ -245,7 +245,7 @@ struct SharedSkillsPane: View {
     }
 
     private func chooseZIP() {
-        let panel = NSOpenPanel()
+        let panel = DeskOpenPanel()
         panel.allowedContentTypes = [.zip]
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }

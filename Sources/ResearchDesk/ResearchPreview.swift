@@ -84,7 +84,7 @@ struct ConsolePasteMenu: View {
     @ObservedObject var model: DeskModel
     let showAgent: () -> Void
     let showTerminal: () -> Void
-    private var agent: AgentSession? { project.id == model.paperProject.id ? model.paperAgent : model.sessions[project.id] }
+    private var agent: AgentSession? { model.sessions[project.id] }
     var body: some View {
         Menu {
             Button("Paste into agent console") {

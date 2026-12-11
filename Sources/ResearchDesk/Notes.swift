@@ -124,13 +124,28 @@ struct NoteImageDetail: View {
     }
 }
 
+@MainActor final class ProjectNote: ObservableObject {
+    @Published var text: String
+    init(text: String) { self.text = text }
+}
+
 struct NotesPane: View {
     let project: Project
     @ObservedObject var model: DeskModel
     let showAgent: () -> Void
     let showTerminal: () -> Void
+    @ObservedObject private var note: ProjectNote
+    init(project: Project, model: DeskModel, showAgent: @escaping () -> Void, showTerminal: @escaping () -> Void) {
+        self.project = project
+        self.model = model
+        self.showAgent = showAgent
+        self.showTerminal = showTerminal
+        self.note = model.note(for: project)
+    }
     @State private var preview = false
     @State private var chooseImage = false
+    @State private var noteSelection: NSRange?
+    @State private var imageInsertion: NoteImageInsertion?
     @State private var linkedPath: String?
     @State private var findRequest: NoteFindRequest?
     @State private var showFind = false
@@ -140,7 +155,8 @@ struct NotesPane: View {
     @FocusState private var searchFocused: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
+            ScrollView(.horizontal) {
+              HStack {
                 Text("Project notes").font(DeskTypography.sectionTitle)
                 Spacer()
                 Button("Edit") { preview = false }.buttonStyle(DeskButtonStyle(prominent: !preview, compact: true))
@@ -152,20 +168,23 @@ struct NotesPane: View {
                     .keyboardShortcut("f", modifiers: [.command, .option])
                     .hidden().frame(width: 0, height: 0)
                 Button("Add image", systemImage: "photo.badge.plus") { chooseImage = true }.buttonStyle(DeskButtonStyle(compact: true))
-                ConsolePasteMenu(text: model.notes[project.id] ?? "", project: project, model: model, showAgent: showAgent, showTerminal: showTerminal)
-            }
+                ConsolePasteMenu(text: note.text, project: project, model: model, showAgent: showAgent, showTerminal: showTerminal)
+              }
+            }.scrollIndicators(.hidden)
             if showFind { findBar }
             if preview {
-                MarkdownPreview(source: model.notes[project.id] ?? "", rendersTables: true, linksFilePaths: true)
+                MarkdownPreview(source: note.text, rendersTables: true, linksFilePaths: true).equatable()
                     .environment(\.openURL, OpenURLAction { url in
                         guard let path = AgentFileLink.path(url, project: project) else { return .systemAction }
                         linkedPath = path; return .handled
                     })
             } else {
-                NotesEditor(text: Binding(get: { model.notes[project.id] ?? "" }, set: { model.setNote($0, for: project) }), findRequest: findRequest)
+                NotesEditor(text: Binding(get: { note.text }, set: { model.setNote($0, for: project) }), findRequest: findRequest, selection: $noteSelection, insertion: $imageInsertion)
                     .accessibilityLabel("Project notes Markdown")
             }
         }.padding(20)
+            .onDisappear { model.flushNotes() }
+            .onChange(of: project.id) { _, _ in noteSelection = nil; imageInsertion = nil }
             .sheet(isPresented: Binding(get: { linkedPath != nil }, set: { if !$0 { linkedPath = nil } })) {
                 if let linkedPath {
                     VStack {
@@ -179,14 +198,16 @@ struct NotesPane: View {
             }
             .sheet(isPresented: $chooseImage) {
                 NoteImagePicker(project: project) { url, name in
-                    let current = model.notes[project.id] ?? ""
-                    model.setNote(current + (current.isEmpty ? "" : "\n\n") + NoteAttachments.markdown(url: url, name: name) + "\n", for: project)
+                    let current = note.text
+                    let offset = preview ? (current as NSString).length : (noteSelection?.location ?? (current as NSString).length)
+                    imageInsertion = NoteImageInsertion(offset: offset, markdown: NoteAttachments.markdown(url: url, name: name))
+                    preview = false
                 }
             }
     }
 
     private var findBar: some View {
-        let count = NoteSearch.ranges(in: model.notes[project.id] ?? "", query: query).count
+        let count = NoteSearch.ranges(in: note.text, query: query).count
         return VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(DeskStyle.muted)
@@ -215,8 +236,8 @@ struct NotesPane: View {
         .font(DeskTypography.control)
         .buttonStyle(DeskButtonStyle(compact: true))
         .padding(10)
-        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DeskStyle.edge, lineWidth: 1))
+        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
+        .overlay(RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1))
     }
     private func openFind(replace: Bool) {
         preview = false; showFind = true; showReplace = replace
@@ -250,10 +271,28 @@ enum NoteSearch {
     }
 }
 
+struct NoteImageInsertion {
+    let id = UUID()
+    let offset: Int
+    let markdown: String
+
+    func edit(in text: String) -> (range: NSRange, text: String) {
+        let source = text as NSString
+        let location = max(0, min(offset, source.length))
+        let before = source.substring(to: location)
+        let after = source.substring(from: location)
+        let prefix = before.isEmpty ? "" : before.hasSuffix("\n\n") ? "" : before.hasSuffix("\n") ? "\n" : "\n\n"
+        let suffix = after.hasPrefix("\n\n") ? "" : after.hasPrefix("\n") ? "\n" : "\n\n"
+        return (NSRange(location: location, length: 0), prefix + markdown + suffix)
+    }
+}
+
 /// Native text editing preserves selection and undo for the styled find bar.
 struct NotesEditor: NSViewRepresentable {
     @Binding var text: String
     let findRequest: NoteFindRequest?
+    var selection: Binding<NSRange?> = .constant(nil)
+    var insertion: Binding<NoteImageInsertion?> = .constant(nil)
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -281,6 +320,17 @@ struct NotesEditor: NSViewRepresentable {
         coordinator.parent = self
         guard let editor = scroll.documentView as? NSTextView else { return }
         if editor.string != text { editor.string = text }
+        if let insertion = insertion.wrappedValue, coordinator.lastInsertion != insertion.id {
+            coordinator.lastInsertion = insertion.id
+            DispatchQueue.main.async { [weak editor] in
+                guard let editor else { return }
+                let edit = insertion.edit(in: editor.string)
+                editor.insertText(edit.text, replacementRange: edit.range)
+                editor.window?.makeFirstResponder(editor)
+                editor.scrollRangeToVisible(editor.selectedRange())
+                if coordinator.parent.insertion.wrappedValue?.id == insertion.id { coordinator.parent.insertion.wrappedValue = nil }
+            }
+        }
         if let request = findRequest, coordinator.lastRequest != request.id {
             coordinator.lastRequest = request.id
             DispatchQueue.main.async { [weak editor] in
@@ -293,6 +343,7 @@ struct NotesEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: NotesEditor
         var lastRequest: UUID?
+        var lastInsertion: UUID?
         init(_ parent: NotesEditor) { self.parent = parent }
         @MainActor func perform(_ request: NoteFindRequest, in editor: NSTextView) {
             var ranges = NoteSearch.ranges(in: editor.string, query: request.query)
@@ -324,6 +375,11 @@ struct NotesEditor: NSViewRepresentable {
             }
             editor.setSelectedRange(target); editor.scrollRangeToVisible(target)
         }
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let editor = notification.object as? NSTextView, editor.window?.firstResponder === editor else { return }
+            let range = editor.selectedRange()
+            DispatchQueue.main.async { [weak self] in self?.parent.selection.wrappedValue = range }
+        }
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView, parent.text != editor.string else { return }
             parent.text = editor.string
@@ -335,68 +391,29 @@ struct NoteImagePicker: View {
     let project: Project
     let insert: (URL, String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var directory = ""
-    @State private var entries: [RemoteEntry] = []
-    @State private var selected: String?
     @State private var busy = false
     @State private var error = ""
-    private let extensions: Set<String> = ["png", "jpg", "jpeg", "gif", "tiff", "tif", "bmp", "heic", "webp"]
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(project.isRemote ? "Add image from " + project.host : "Add project image")
-                .font(DeskTypography.detailTitle)
-            HStack {
-                Button("Up", systemImage: "arrow.up") { load(URL(fileURLWithPath: directory).deletingLastPathComponent().path) }
-                    .disabled(directory == project.path || busy)
-                Text(directory).font(.caption.monospaced()).lineLimit(2).textSelection(.enabled)
-                Spacer()
-                if busy { ProgressView().controlSize(.small) }
-            }.buttonStyle(DeskButtonStyle(compact: true))
-            List(entries, selection: $selected) { entry in
-                HStack {
-                    Image(systemName: entry.directory ? "folder" : "photo")
-                    Text(entry.name)
-                    Spacer()
-                    if entry.directory {
-                        Button("Open") { load(URL(fileURLWithPath: directory).appendingPathComponent(entry.name).path) }
-                            .buttonStyle(DeskButtonStyle(compact: true)).disabled(busy)
-                    }
-                }.tag(entry.name)
-            }.frame(minHeight: 260).disabled(busy)
-            if !error.isEmpty { DeskErrorBanner(message: error, title: "Could not add image", onDismiss: { error = "" }) }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.disabled(busy)
-                Button(busy ? "Loading…" : "Download and insert") { download() }
-                    .buttonStyle(DeskButtonStyle(prominent: true))
-                    .disabled(busy || selected == nil || entries.first(where: { $0.name == selected })?.directory != false)
-            }.buttonStyle(DeskButtonStyle())
-        }.padding(20).frame(width: 660, height: 480).background(DeskStyle.background)
-            .task { load(project.path) }
-    }
-    private func load(_ path: String) {
-        guard !busy, FileBrowserIO.containsPath(path, in: project.path) else { return }
-        busy = true; error = ""; selected = nil
-        Task {
-            let result = await Task.detached { FileBrowserIO.listing(project, path: path) }.value
-            if let listing = result.0 {
-                directory = listing.path
-                entries = listing.entries.filter { $0.directory || extensions.contains(URL(fileURLWithPath: $0.name).pathExtension.lowercased()) }
-            } else { error = result.1 }
-            busy = false
-        }
-    }
-    private func download() {
-        guard let selected, !busy else { return }
-        let path = URL(fileURLWithPath: directory).appendingPathComponent(selected).path
-        busy = true; error = ""
-        Task {
-            let result = await Task.detached { Result { try NoteAttachments.importImage(project: project, path: path) } }.value
-            busy = false
-            switch result {
-            case .success(let url): insert(url, selected); dismiss()
-            case .failure(let failure): error = failure.localizedDescription
+        VStack(spacing: 0) {
+            if !error.isEmpty {
+                DeskErrorBanner(message: error, title: "Could not add image", onDismiss: { error = "" }).padding(12)
             }
-        }
+            DeskFilePicker(title: "Add project image", host: project.host, initialPath: project.path, root: project.path,
+                extensions: ["png", "jpg", "jpeg", "gif", "tiff", "tif", "bmp", "heic", "webp"],
+                prompt: project.isRemote ? "Download and insert" : "Insert image", choose: { urls in
+                    guard let url = urls.first else { return }
+                    busy = true; error = ""
+                    Task {
+                        let result = await Task.detached { Result { try NoteAttachments.importImage(project: project, path: url.path) } }.value
+                        busy = false
+                        switch result {
+                        case .success(let imported): insert(imported, url.lastPathComponent); dismiss()
+                        case .failure(let failure): error = failure.localizedDescription
+                        }
+                    }
+                }, cancel: { dismiss() })
+                .disabled(busy)
+                .overlay { if busy { ProgressView("Importing image…").padding(24).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card)) } }
+        }.background(DeskStyle.background).interactiveDismissDisabled(busy)
     }
 }

@@ -28,13 +28,13 @@ struct AgentActionHistory: View {
                         Text(expanded ? "Show recent actions" : "Show all \(actions.count) actions")
                         Spacer()
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                    }.font(.system(size: 11, weight: .medium)).padding(10)
+                    }.font(DeskTypography.controlLabel).padding(10)
                 }.buttonStyle(.plain)
-                    .background(DeskStyle.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                    .background(DeskStyle.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: DeskRadius.control))
             }
         }.padding(12)
-            .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
+            .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: DeskRadius.card))
+            .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
     }
 }
 
@@ -59,7 +59,7 @@ private struct AgentActionRow: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("ACTION \(number)").font(.system(size: 8, weight: .medium, design: .monospaced))
                                 .tracking(1).foregroundStyle(DeskStyle.muted)
-                            Text(title).font(.system(size: 11, weight: .medium))
+                            Text(title).font(DeskTypography.controlLabel)
                                 .foregroundStyle(DeskStyle.accent).lineLimit(expanded ? nil : 2)
                                 .multilineTextAlignment(.leading)
                         }
@@ -72,7 +72,7 @@ private struct AgentActionRow: View {
                     Text(text).font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(DeskStyle.muted).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 6))
+                        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.control))
                 }
             }.padding(.bottom, 16)
         }.fixedSize(horizontal: false, vertical: true)
