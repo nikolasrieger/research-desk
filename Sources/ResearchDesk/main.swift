@@ -1156,19 +1156,19 @@ enum Command {
                                 ProjectRowDrag(id: project.id, title: project.name,
                                     accepts: { id in model.projects.contains { $0.id == id } },
                                     select: { model.select(project) },
-                                    move: { id, after in model.moveProject(id, to: project.id, after: after) })
+                                    move: { id, after in model.moveProject(id, to: project.id, after: after) },
+                                    menuItems: [
+                                        .init(title: "Mark read", action: { BriefAgentStore.shared.mark(project, unread: false) }),
+                                        .init(title: "Mark unread", action: { BriefAgentStore.shared.mark(project, unread: true) }),
+                                        .separator,
+                                        .init(title: "Rename…", action: { model.prepareRename(project) }),
+                                        .init(title: "Move workspace…", action: { movingWorkspace = project }),
+                                        .init(title: "Archive workspace", action: { model.setArchived(project, archived: true) }),
+                                        .init(title: "Remove from desk", action: { model.remove(project) })
+                                    ])
                             }
                             .accessibilityAddTraits(.isButton)
                             .accessibilityAction { model.select(project) }
-                            .contextMenu {
-                                Button("Mark read") { BriefAgentStore.shared.mark(project, unread: false) }
-                                Button("Mark unread") { BriefAgentStore.shared.mark(project, unread: true) }
-                                Divider()
-                                Button("Rename…") { model.prepareRename(project) }
-                                Button("Move workspace…") { movingWorkspace = project }
-                                Button("Archive workspace") { model.setArchived(project, archived: true) }
-                                Button("Remove from desk", role: .destructive) { model.remove(project) }
-                            }
                         }
                         }.padding(.horizontal, 12)
                     }

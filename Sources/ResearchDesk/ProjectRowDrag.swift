@@ -8,10 +8,12 @@ struct ProjectRowDrag: NSViewRepresentable {
     let accepts: (UUID) -> Bool
     let select: () -> Void
     let move: (UUID, Bool) -> Void
+    let menuItems: [ProjectMenuItem]
     func makeNSView(context: Context) -> DragView { DragView(frame: .zero) }
     func updateNSView(_ view: DragView, context: Context) {
         view.projectID = id; view.title = title
         view.accepts = accepts; view.select = select; view.move = move
+        view.menuItems = menuItems
     }
     @MainActor final class DragView: NSView, NSDraggingSource {
         static let pasteboardType = NSPasteboard.PasteboardType("com.nrieger.researchdesk.project-order")
@@ -20,19 +22,23 @@ struct ProjectRowDrag: NSViewRepresentable {
         var accepts: (UUID) -> Bool = { _ in false }
         var select: () -> Void = {}
         var move: (UUID, Bool) -> Void = { _, _ in }
+        var menuItems: [ProjectMenuItem] = []
         private var dropAfter: Bool?
         override init(frame: NSRect) {
             super.init(frame: frame)
             registerForDraggedTypes([Self.pasteboardType])
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-        override func hitTest(_ point: NSPoint) -> NSView? {
-            // Let the SwiftUI row retain its context menu and hover behavior.
-            if let type = NSApp.currentEvent?.type,
-               [.rightMouseDown, .rightMouseUp, .mouseMoved, .mouseEntered, .mouseExited].contains(type) { return nil }
-            return super.hitTest(point)
+        override func menu(for event: NSEvent) -> NSMenu? {
+            // Snapshot actions once. SwiftUI row updates must not replace items
+            // or change the hit-test target during AppKit's menu tracking loop.
+            ProjectMenuItem.makeMenu(menuItems)
         }
         override func mouseDown(with event: NSEvent) {
+            if event.modifierFlags.contains(.control) {
+                if let menu = menu(for: event) { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+                return
+            }
             guard let window else { return }
             let deadline = Date().addingTimeInterval(0.25)
             while true {
@@ -89,6 +95,38 @@ struct ProjectRowDrag: NSViewRepresentable {
             NSColor(DeskStyle.highlight).setFill()
             NSRect(x: 4, y: after ? 0 : bounds.height - 2, width: max(0, bounds.width - 8), height: 2).fill()
         }
+    }
+}
+
+struct ProjectMenuItem {
+    let title: String
+    let action: (() -> Void)?
+
+    static var separator: Self { Self(title: "", action: nil) }
+
+    @MainActor static func makeMenu(_ items: [Self]) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for item in items {
+            if let action = item.action {
+                menu.addItem(ActionItem(title: item.title, action: action))
+            } else {
+                menu.addItem(.separator())
+            }
+        }
+        return menu
+    }
+
+    @MainActor private final class ActionItem: NSMenuItem {
+        private let handler: () -> Void
+        init(title: String, action: @escaping () -> Void) {
+            handler = action
+            super.init(title: title, action: #selector(invoke), keyEquivalent: "")
+            target = self
+            isEnabled = true
+        }
+        required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        @objc private func invoke() { handler() }
     }
 }
 

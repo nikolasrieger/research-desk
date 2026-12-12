@@ -409,7 +409,10 @@ struct StatisticsPane: View {
                         .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.07), lineWidth: 0.5) }
                     }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
                         .help("Filter statistics by project")
-                    Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                    Button { Task { await refresh() } } label: {
+                        if loading { ProgressView().controlSize(.mini).frame(width: 14, height: 14) }
+                        else { Image(systemName: "arrow.clockwise").frame(width: 14, height: 14) }
+                    }
                         .buttonStyle(DeskButtonStyle(compact: true)).disabled(loading).help("Refresh job and token statistics")
                 }
                 LazyVGrid(columns: columns(width: min(viewport.size.width - 48, 1200), items: 4, minimum: 180, spacing: 12), spacing: 12) {
@@ -418,13 +421,13 @@ struct StatisticsPane: View {
                     card("Time spent", value: String(format: "%.1f h", selectedHours), detail: "Time spent working on your projects, including while the app is unfocused", index: 2)
                     card("Tokens", value: totalTokens.formatted(.number.notation(.compactName)), detail: "Reported Claude/Codex input, cached input and output from saved conversations: " + totalTokens.formatted() + " tokens", index: 3)
                 }
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar").font(.system(size: 12)).foregroundStyle(DeskStyle.muted)
-                        Text("Activity").font(.system(size: 13, weight: .semibold)).foregroundStyle(DeskStyle.accent)
-                        Text(metricTitle).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted).lineLimit(1)
+                VStack(alignment: .leading, spacing: 22) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Activity").font(.system(size: 14, weight: .medium)).foregroundStyle(DeskStyle.accent)
+                            Text(metricTitle).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted).lineLimit(1)
+                        }
                         Spacer(minLength: 8)
-                        if loading { ProgressView().controlSize(.mini) }
                         HStack(spacing: 12) {
                             Button { year -= 1 } label: { Image(systemName: "chevron.left").frame(width: 16, height: 24).contentShape(Rectangle()) }
                                 .help("Previous year").accessibilityLabel("Previous year")
@@ -433,6 +436,8 @@ struct StatisticsPane: View {
                                 .disabled(year >= Calendar.current.component(.year, from: Date()))
                                 .help("Next year").accessibilityLabel("Next year")
                         }.buttonStyle(.plain).font(.system(size: 9, weight: .medium)).foregroundStyle(DeskStyle.muted)
+                            .padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(Color.white.opacity(0.025), in: Capsule())
                     }
                     calendarGrid(width: min(viewport.size.width - 48, 1200) - 36)
                     HStack(spacing: 6) {
@@ -444,8 +449,11 @@ struct StatisticsPane: View {
                         }
                         Spacer(minLength: 8)
                         HStack(spacing: 4) {
+                            Text("Less").padding(.trailing, 3)
                             ForEach(0..<5) { level in RoundedRectangle(cornerRadius: 2).fill(color(level)).frame(width: 8, height: 8) }
+                            Text("More").padding(.leading, 3)
                         }.help("Activity intensity, from less to more").accessibilityLabel("Activity intensity, from less to more")
+                            .foregroundStyle(DeskStyle.muted.opacity(0.8))
                     }.font(.system(size: 10)).frame(height: 16)
                 }.statisticsPanel()
                 metricDetails(viewportHeight: viewport.size.height, width: min(viewport.size.width - 48, 1200) - 36)
@@ -578,9 +586,7 @@ struct StatisticsPane: View {
             Text(value).font(.system(size: 21, weight: .regular)).tracking(-0.4).monospacedDigit().foregroundStyle(DeskStyle.accent)
                 .lineLimit(1).minimumScaleFactor(0.65)
         }
-        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.02), in: RoundedRectangle(cornerRadius: 9))
-        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.045), lineWidth: 0.5) }
+        .padding(.vertical, 10).padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func hourlyCard(_ title: String, compute: Bool) -> some View {
@@ -620,7 +626,7 @@ struct StatisticsPane: View {
         let offset = days.first.map { (calendar.component(.weekday, from: $0.date) + 5) % 7 } ?? 0
         let count = (offset + days.count + 6) / 7
         let maximum = days.map(value).max() ?? 0
-        let side = min(16, max(8, (width - CGFloat(count) * 4) / CGFloat(count + 1)))
+        let side = min(18, max(8, (width - CGFloat(count) * 4) / CGFloat(count + 1)))
         return ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 4) {
                 VStack(spacing: 4) {
@@ -649,7 +655,7 @@ struct StatisticsPane: View {
                     }
                 }
             }.padding(.bottom, 4)
-        }.frame(height: 7 * side + 47)
+        }.scrollIndicators(.hidden).frame(height: 7 * side + 47)
     }
     private func rebuild() { days = store.days(year: year, project: project) }
     private func refresh() async {

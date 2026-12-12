@@ -4,8 +4,11 @@ private struct StatisticsPanelModifier: ViewModifier {
     var padding: CGFloat
     func body(content: Content) -> some View {
         content.padding(padding).frame(maxWidth: .infinity, alignment: .leading)
-            .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.055), lineWidth: 0.5) }
+            .background {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.025), Color.white.opacity(0.008)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+            .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.045), lineWidth: 0.5) }
     }
 }
 
@@ -24,24 +27,33 @@ struct StatisticsMetricCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 15) {
+            VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 7) {
                     Image(systemName: symbol).font(.system(size: 11, weight: .medium))
                         .foregroundStyle(selected ? DeskStyle.highlight : DeskStyle.muted)
-                    Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(DeskStyle.muted)
+                    Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(selected ? DeskStyle.accent : DeskStyle.muted)
                     Spacer(minLength: 0)
-                    Circle().fill(selected ? DeskStyle.highlight : .clear).frame(width: 4, height: 4)
                 }
-                Text(value).font(.system(size: 32, weight: .regular)).tracking(-0.8).monospacedDigit()
-                    .foregroundStyle(DeskStyle.accent).lineLimit(1).minimumScaleFactor(0.65)
-                StatisticsSparkline(values: series, tint: selected ? DeskStyle.highlight : DeskStyle.muted.opacity(0.55))
-                    .frame(height: 24).accessibilityHidden(true)
+                HStack(alignment: .bottom, spacing: 12) {
+                    Text(value).font(.system(size: 30, weight: .regular)).tracking(-0.9).monospacedDigit()
+                        .foregroundStyle(selected ? Color.white.opacity(0.94) : DeskStyle.accent).lineLimit(1).minimumScaleFactor(0.65)
+                        .layoutPriority(1)
+                    Spacer(minLength: 0)
+                    StatisticsSparkline(values: series, tint: selected ? DeskStyle.highlight : DeskStyle.muted.opacity(0.4))
+                        .frame(width: 62, height: 25).padding(.bottom, 4).accessibilityHidden(true)
+                }
             }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? DeskStyle.highlight.opacity(0.055) : Color.white.opacity(hovered ? 0.04 : 0.018), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(LinearGradient(colors: selected
+                        ? [DeskStyle.highlight.opacity(0.13), DeskStyle.highlight.opacity(0.035)]
+                        : [Color.white.opacity(hovered ? 0.04 : 0.022), Color.white.opacity(0.008)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(selected ? DeskStyle.highlight.opacity(0.45) : Color.white.opacity(hovered ? 0.13 : 0.065), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(selected ? DeskStyle.highlight.opacity(0.38) : Color.white.opacity(hovered ? 0.10 : 0.045), lineWidth: 0.5)
             }
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain)
@@ -56,10 +68,6 @@ private struct StatisticsSparkline: View {
     let tint: Color
     var body: some View {
         Canvas { context, size in
-            var baseline = Path()
-            baseline.move(to: CGPoint(x: 0, y: size.height - 0.5))
-            baseline.addLine(to: CGPoint(x: size.width, y: size.height - 0.5))
-            context.stroke(baseline, with: .color(.white.opacity(0.045)), lineWidth: 0.5)
             guard let maximum = values.max(), maximum > 0 else { return }
             let step = size.width / CGFloat(values.count)
             let width = max(0.5, step - 1.5)
