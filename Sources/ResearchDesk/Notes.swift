@@ -78,6 +78,7 @@ struct NoteImagePreview: View {
             guard !Task.isCancelled else { return }
             content = loaded; loading = false
         }
+        .onDisappear { content = nil }
     }
 }
 

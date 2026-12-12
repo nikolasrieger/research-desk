@@ -71,6 +71,8 @@ for line in sys.stdin:
                 if !chat.permissions.isEmpty { break }
                 try await Task.sleep(for: .milliseconds(10))
             }
+            chat.releaseIdleConnection()
+            XCTAssertTrue(chat.running)
             let permission = try XCTUnwrap(chat.permissions.first, chat.error)
             chat.answer(permission, allow: true)
             for _ in 0..<300 {
@@ -91,11 +93,12 @@ for line in sys.stdin:
         XCTAssertTrue(GeminiTranscriptStore.discover(host: "other-host", root: historyRoot).isEmpty)
         XCTAssertFalse(chat.canCompact)
 
-        chat.stop()
-        for _ in 0..<300 {
-            if chat.status.hasPrefix("Disconnected") { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        XCTAssertTrue(chat.hasIdleConnection)
+        let sessionID = chat.sessionID
+        chat.releaseIdleConnection()
+        XCTAssertFalse(chat.hasIdleConnection)
+        XCTAssertEqual(chat.sessionID, sessionID)
+        XCTAssertEqual(chat.replies.count, 2)
         chat.instruction = "Resume after reconnect"
         chat.send()
         for _ in 0..<300 {

@@ -1215,6 +1215,7 @@ enum Command {
                 }
                 .frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
             }
+            .overlay(alignment: .bottomTrailing) { LocalWorkMemoryNotice().padding(16) }
             .background(DeskWindowChrome().frame(width: 0, height: 0))
             .environment(\.deskToggleSidebar, { sidebarHidden.toggle() })
             .environment(\.deskSidebarHidden, sidebarHidden)
@@ -1228,6 +1229,8 @@ enum Command {
                 model.shutdown()
             }
             .onChange(of: model.statisticsSelectionKey, initial: true) { _, _ in
+                LocalWorkMemoryGuard.shared.start()
+                DeskMemoryPressure.start()
                 statistics.start()
                 statistics.select(model.statisticsProject)
             }

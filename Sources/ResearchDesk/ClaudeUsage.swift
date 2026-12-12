@@ -191,25 +191,32 @@ struct ClaudeUsagePane: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            DeskSheetHeader(title: "Agent usage", dismiss: { dismiss() }) {
+        VStack(spacing: 0) {
+            DeskSettingsHeader(title: "Agent usage", subtitle: "Limits and remaining capacity", symbol: "chart.bar", dismiss: { dismiss() }) {
                 if loading { ProgressView().controlSize(.small) }
                 DeskIconButton(symbol: "arrow.clockwise", label: "Refresh usage") { refresh() }.disabled(loading)
             }
-            DeskSegmented(selection: $provider, options: Self.providers)
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 12) {
-                    if let result {
-                        ForEach(result.bars) { bar in usageCard(bar) }
-                    } else if loading {
-                        ForEach(0..<2, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: DeskRadius.card, style: .continuous).fill(Color.white.opacity(0.035)).frame(height: 92)
+            Divider().overlay(DeskStyle.edge)
+            DeskSettingsContent {
+                VStack(spacing: 18) {
+                    DeskSegmented(selection: $provider, options: Self.providers)
+                    VStack(spacing: 12) {
+                        if let result {
+                            ForEach(result.bars) { bar in usageCard(bar) }
+                        } else if loading {
+                            ForEach(0..<2, id: \.self) { _ in
+                                RoundedRectangle(cornerRadius: DeskRadius.card, style: .continuous)
+                                    .fill(Color.white.opacity(0.035)).frame(height: 106)
+                            }
+                        } else if error.isEmpty {
+                            Text("No usage available.").font(DeskTypography.control)
+                                .foregroundStyle(DeskStyle.muted).padding(.vertical, 24)
                         }
-                    } else if error.isEmpty { Text("No usage available.").foregroundStyle(DeskStyle.muted) }
-                    if !error.isEmpty { DeskErrorBanner(message: error, title: "Could not read usage") }
-                }.animation(.easeOut(duration: 0.25), value: result?.bars.count)
+                        if !error.isEmpty { DeskErrorBanner(message: error, title: "Could not read usage") }
+                    }
+                }.padding(24)
             }
-        }.padding(26).frame(width: 540, height: 560).background(DeskStyle.background)
+        }.deskSettingsSheet()
             .onAppear { refresh() }
             .onChange(of: provider) { _, _ in refresh() }
     }

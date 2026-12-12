@@ -1,4 +1,4 @@
-window.renderFormula = function(source, display) {
+window.renderFormula = function(source, display, token) {
   const target = document.getElementById('formula');
   target.replaceChildren();
   function math(value, block) {
@@ -25,7 +25,7 @@ window.renderFormula = function(source, display) {
     }
     flush();
   }
-  const report = () => window.webkit.messageHandlers.formulaSize.postMessage(Math.ceil(document.getElementById('formula').scrollHeight));
-  report();
+  const report = () => window.webkit.messageHandlers.formulaSize.postMessage({height: Math.ceil(target.scrollHeight), token});
   if (document.fonts) document.fonts.ready.then(report);
+  else report();
 };

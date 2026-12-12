@@ -8,35 +8,17 @@ struct ArchivedWorkspacesPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 14) {
-                Image(systemName: "archivebox")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(DeskStyle.accent)
-                    .frame(width: 42, height: 42)
-                    .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: DeskRadius.card))
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Archived workspaces").font(DeskTypography.sheetTitle)
-                    Text("Select workspaces to restore or remove.")
-                        .font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
-                }
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
-                        .frame(width: 30, height: 30).contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(DeskStyle.muted)
-                    .help("Close").accessibilityLabel("Close")
-            }.padding(24)
-
-            Rectangle().fill(DeskStyle.edge).frame(height: 1)
-            if model.archivedProjects.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "archivebox").font(.system(size: 26, weight: .light))
-                    Text("No archived workspaces").font(DeskTypography.controlLabel)
-                }.foregroundStyle(DeskStyle.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 6) {
+            DeskSettingsHeader(title: "Archived workspaces", subtitle: "Restore workspaces or remove them from your desk", symbol: "archivebox", dismiss: { dismiss() }) { EmptyView() }
+            Divider().overlay(DeskStyle.edge)
+            DeskSettingsContent(maximumHeight: 380) {
+                if model.archivedProjects.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "archivebox").font(.system(size: 26, weight: .light))
+                        Text("No archived workspaces").font(DeskTypography.controlLabel)
+                    }.foregroundStyle(DeskStyle.muted)
+                        .frame(maxWidth: .infinity).padding(.vertical, 36)
+                } else {
+                    VStack(spacing: 6) {
                         ForEach(model.archivedProjects) { project in
                             let selected = selection.contains(project.id)
                             Button {
@@ -74,26 +56,27 @@ struct ArchivedWorkspacesPane: View {
                             .accessibilityLabel(project.name)
                             .accessibilityValue(selected ? "Selected" : "Not selected")
                         }
-                    }.padding(16)
+                    }.padding(24)
                 }
             }
-            Rectangle().fill(DeskStyle.edge).frame(height: 1)
-            HStack(spacing: 10) {
-                Text(selection.isEmpty ? "Select workspaces" : "\(selection.count) selected")
-                    .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
-                Spacer()
-                Button("Remove from desk", role: .destructive) { confirmingRemoval = true }
-                    .buttonStyle(DeskButtonStyle()).disabled(selection.isEmpty)
-                Button("Restore") {
-                    for project in model.archivedProjects where selection.contains(project.id) {
-                        model.setArchived(project, archived: false)
-                    }
-                    selection.removeAll()
-                }.buttonStyle(DeskButtonStyle(prominent: true)).disabled(selection.isEmpty)
-            }.padding(.horizontal, 24).padding(.vertical, 16)
+            if !model.archivedProjects.isEmpty {
+                Divider().overlay(DeskStyle.edge)
+                HStack(spacing: 10) {
+                    Text(selection.isEmpty ? "Select workspaces" : "\(selection.count) selected")
+                        .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                    Spacer()
+                    Button("Remove from desk", role: .destructive) { confirmingRemoval = true }
+                        .buttonStyle(DeskButtonStyle()).disabled(selection.isEmpty)
+                    Button("Restore") {
+                        for project in model.archivedProjects where selection.contains(project.id) {
+                            model.setArchived(project, archived: false)
+                        }
+                        selection.removeAll()
+                    }.buttonStyle(DeskButtonStyle(prominent: true)).disabled(selection.isEmpty)
+                }.padding(.horizontal, 24).padding(.vertical, 16)
+            }
         }
-        .frame(width: 560, height: 430)
-        .background(DeskStyle.background)
+        .deskSettingsSheet(width: 560)
         .confirmationDialog("Remove selected workspaces from Research Desk?", isPresented: $confirmingRemoval) {
             Button("Remove from desk", role: .destructive) {
                 for project in model.archivedProjects where selection.contains(project.id) { model.remove(project) }

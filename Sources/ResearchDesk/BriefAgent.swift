@@ -12,8 +12,26 @@ final class BriefTransport: @unchecked Sendable {
     let process = Process()
     private let input = Pipe(), output = Pipe(), errors = Pipe()
     private let writes = DispatchQueue(label: "researchdesk.brief.stdin")
+    private let events = BoundedEventStream<Event>()
+    private let readLock = NSLock()
+    private var readsStopped = false
 
-    func run(project: Project, executable: String?, sessionID: String, resume: Bool, model: String = "", agent: String = "claude") throws -> AsyncStream<Event> {
+    private func readChunk(_ handle: FileHandle) -> Data? {
+        var descriptor = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN | POLLHUP), revents: 0)
+        while true {
+            readLock.lock(); let stopped = readsStopped; readLock.unlock()
+            if stopped { return nil }
+            let ready = poll(&descriptor, 1, 100)
+            if ready < 0 { if errno == EINTR { continue }; return nil }
+            if ready == 0 { continue }
+            var buffer = [UInt8](repeating: 0, count: 65_536)
+            let count = Darwin.read(descriptor.fd, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            return count > 0 ? Data(buffer.prefix(count)) : nil
+        }
+    }
+
+    func run(project: Project, executable: String?, sessionID: String, resume: Bool, model: String = "", agent: String = "claude") throws -> BoundedEventStream<Event> {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     "--permission-prompt-tool", "stdio", "--permission-mode", "auto", resume ? "--resume" : "--session-id", sessionID]
         if !model.isEmpty { args += ["--model", model] }
@@ -38,41 +56,42 @@ final class BriefTransport: @unchecked Sendable {
         env["PATH"] = [executable.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }, env["PATH"], home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].compactMap { $0 }.joined(separator: ":")
         process.environment = env
         process.standardInput = input; process.standardOutput = output; process.standardError = errors
-        let (stream, continuation) = AsyncStream<Event>.makeStream()
         try process.run()
         let group = DispatchGroup()
         group.enter()
         DispatchQueue.global().async { [self] in
             defer { group.leave() }
             var pending = Data()
-            while true {
-                let chunk = output.fileHandleForReading.availableData
-                if chunk.isEmpty { break }
+            while autoreleasepool(invoking: {
+                guard let chunk = readChunk(output.fileHandleForReading) else { return false }
                 pending.append(chunk)
                 while let end = pending.firstIndex(of: 10) {
-                    if let event = Self.decode(Data(pending[..<end])) { continuation.yield(event) }
+                    if pending.distance(from: pending.startIndex, to: end) <= 8_000_000,
+                       let event = Self.decode(Data(pending[..<end])) {
+                        events.yield(event, bytes: pending.distance(from: pending.startIndex, to: end))
+                    }
                     pending.removeSubrange(...end)
                 }
-                if pending.count > 8_000_000 { pending.removeAll(); continuation.yield(.stderr("Claude emitted an oversized event; it was omitted.")) }
-            }
-            if !pending.isEmpty, let event = Self.decode(pending) { continuation.yield(event) }
+                if pending.count > 8_000_000 { pending.removeAll(); events.yield(.stderr("Agent emitted an oversized event; it was omitted."), bytes: 100) }
+                return true
+            }) {}
+            if !pending.isEmpty, let event = Self.decode(pending) { events.yield(event, bytes: pending.count) }
         }
         group.enter()
         DispatchQueue.global().async { [self] in
             defer { group.leave() }
-            while true {
-                let data = errors.fileHandleForReading.availableData
-                if data.isEmpty { break }
-                continuation.yield(.stderr(String(decoding: data, as: UTF8.self)))
-            }
+            while autoreleasepool(invoking: {
+                guard let data = readChunk(errors.fileHandleForReading) else { return false }
+                events.yield(.stderr(String(decoding: data, as: UTF8.self)), bytes: data.count)
+                return true
+            }) {}
         }
         DispatchQueue.global().async { [self] in
             process.waitUntilExit()
             group.wait()
-            continuation.yield(.exit(process.terminationStatus))
-            continuation.finish()
+            events.finish(with: .exit(process.terminationStatus))
         }
-        return stream
+        return events
     }
 
     func send(_ object: [String: Any]) {
@@ -83,6 +102,8 @@ final class BriefTransport: @unchecked Sendable {
     }
     func closeInput() { writes.async { [self] in try? input.fileHandleForWriting.close() } }
     func stop() {
+        readLock.lock(); readsStopped = true; readLock.unlock()
+        events.cancelPendingProducers()
         closeInput()
         if process.isRunning { process.terminate() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [self] in
@@ -221,6 +242,8 @@ struct BriefAttachment: Identifiable {
             }
             wasUnread = model.hasUnreadReply
             self.objectWillChange.send()
+            let idle = self.conversations.values.flatMap { $0 }.filter { $0.hasIdleConnection }
+            for chat in idle.dropLast(2) { chat.releaseIdleConnection() }
         }
         // Reading a restored chat also clears its persisted project marker.
         model.onRead = { [weak self] in
@@ -230,6 +253,9 @@ struct BriefAttachment: Identifiable {
             if !unread { self.defaults.set(false, forKey: self.freshReplyKey(project)) }
             self.objectWillChange.send()
         }
+    }
+    func releaseIdleConnections() {
+        for chat in conversations.values.flatMap({ $0 }) { chat.releaseIdleConnection() }
     }
     func chats(for project: Project) -> [BriefAgentModel] { conversations[project.id] ?? [] }
     func create(for project: Project, workingProject: Project? = nil, agent: String = "claude") -> BriefAgentModel {
@@ -330,6 +356,7 @@ struct BriefAttachment: Identifiable {
         modelOptions.first { $0.id == selectedModel }?.name ?? BriefModelOption.defaults.first { $0.id == selectedModel }?.name ?? selectedModel
     }
     @Published var interrupted = false
+    var conversationReading = ConversationReadingState()
     @Published var replies: [BriefReply] = []
     @Published var index = 0
     let draft = BriefDraft()
@@ -347,7 +374,18 @@ struct BriefAttachment: Identifiable {
     var onActivityChange: (() -> Void)?
     var onReplyReady: (() -> Void)?
     @Published var hasUnreadReply = false { didSet { if hasUnreadReply { onReplyReady?() }; onActivityChange?() } }
-    @Published var running = false { didSet { onActivityChange?() } }
+    @Published var running = false {
+        didSet {
+            idleDisconnectTask?.cancel()
+            if !running && transport != nil {
+                idleDisconnectTask = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                    self?.releaseIdleConnection()
+                }
+            }
+            onActivityChange?()
+        }
+    }
     @Published var loadingChanges = false
     @Published var changesError = ""
     @Published var loadingHistory = false
@@ -356,6 +394,8 @@ struct BriefAttachment: Identifiable {
     @Published var status = "Ready for an instruction"
     @Published var sessionID = UUID().uuidString.lowercased()
     private var resume = false
+    private var idleDisconnectTask: Task<Void, Never>?
+    private var closingIdleConnection = false
     private var transport: BriefTransport?
     private var pendingInstruction = ""
     private var receivedResult = false
@@ -504,6 +544,7 @@ struct BriefAttachment: Identifiable {
         let connection = BriefTransport()
         do {
             let events = try connection.run(project: project, executable: project.isRemote ? nil : (executableOverride ?? AgentLocator.executable(agent)), sessionID: sessionID, resume: resume, model: selectedModel, agent: agent)
+            closingIdleConnection = false
             transport = connection
             queuedPrompt = prompt
             if agent == "codex" || agent == "gemini" {
@@ -932,6 +973,18 @@ struct BriefAttachment: Identifiable {
         permissions.removeAll { $0.id == permission.id }; status = "Claude is working…"
         log((allow ? "Approved once: " : "Declined: ") + permission.tool)
     }
+    var hasIdleConnection: Bool {
+        transport != nil && !running && !loadingModels && !changingModel && !compacting && !closingIdleConnection && queuedPrompt == nil && permissions.isEmpty && codexQuestions.isEmpty
+    }
+    func releaseIdleConnection() {
+        guard hasIdleConnection else { return }
+        closingIdleConnection = true
+        idleDisconnectTask?.cancel(); idleDisconnectTask = nil
+        let connection = transport
+        transport = nil
+        connection?.stop()
+    }
+
     func stop() {
         guard let transport else { return }
         status = "Closing connection…"
@@ -1387,7 +1440,6 @@ struct BriefAgentView: View {
     @State private var anchor: Int?
     @State private var historyExpanded = false
     @State private var inputWidth: CGFloat = 400
-    @State private var responseVisible = false
     @State private var customModel = ""
     @State private var showCustomModel = false
     @State private var showSharedSkills = false
@@ -1402,6 +1454,11 @@ struct BriefAgentView: View {
                 Text(session.agentName + " · " + session.title).font(DeskTypography.label).lineLimit(1).truncationMode(.tail)
                     .help(session.project.path)
                 Spacer(minLength: 8)
+                if session.hasStoredSession {
+                    Button { session.reload() } label: { Image(systemName: "arrow.clockwise") }
+                        .help("Reload saved messages").accessibilityLabel("Reload saved messages")
+                        .disabled(session.running || session.loadingHistory || session.reloading)
+                }
                 Button("Continue conversation", systemImage: "play") { session.continueConversation() }
                     .disabled(!session.canContinue || session.reloading)
                 Button { inspectorVisible.toggle() } label: { Image(systemName: "sidebar.right") }
@@ -1411,16 +1468,9 @@ struct BriefAgentView: View {
             Divider()
             HSplitView {
                 VStack(spacing: 0) {
-                    responseNavigation
                     contextIndicator
-                    if let reply = session.current {
-                        BriefInstructionPreview(source: reply.instruction).equatable().id(reply.id)
-                        if reply.incomplete {
-                            Label("Interrupted response · may be incomplete", systemImage: "pause.circle")
-                                .font(DeskTypography.caption).foregroundStyle(.orange)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 8)
-                        }
-                        MarkdownPreview(source: reply.markdown, rendersTables: true, linksFilePaths: true).equatable().id(reply.id)
+                    if !session.replies.isEmpty {
+                        ContinuousConversationView(session: session).id(session.id)
                             .environment(\.openURL, OpenURLAction { openFileLink($0) })
                     } else if session.historyLoadFailed && !session.running && !session.loadingHistory && !session.reloading {
                         VStack(spacing: 12) {
@@ -1457,12 +1507,7 @@ struct BriefAgentView: View {
         .task(id: session.id) { session.refreshChanges(); model.refreshHistory(session.project); await session.refreshModels() }
         .onChange(of: fileID) { _, _ in selected.removeAll(); anchor = nil }
         .onChange(of: session.changes.map(\.diff)) { _, _ in selected.removeAll(); anchor = nil }
-        .onAppear { responseVisible = true; markViewedResponse() }
-        .onDisappear { responseVisible = false; dictation.cancel() }
-        .onChange(of: session.replies.count) { _, _ in markViewedResponse() }
-        .onChange(of: session.index) { _, _ in markViewedResponse() }
-        .onChange(of: session.hasUnreadReply) { _, unread in if unread { markViewedResponse() } }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in markViewedResponse() }
+        .onDisappear { dictation.cancel() }
         .onChange(of: session.running) { _, running in
             if running { historyExpanded = false; dictation.cancel() }
         }
@@ -1483,36 +1528,7 @@ struct BriefAgentView: View {
         previewPath = path; inspector = 2; inspectorVisible = true
         return .handled
     }
-    private func markViewedResponse() {
-        if responseVisible && NSApp.isActive { session.markLatestRead() }
-    }
-    private var responseNavigation: some View {
-        HStack {
-            Button {
-                guard let response = session.current else { return }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(response.markdown, forType: .string)
-            } label: { Label("Copy", systemImage: "doc.on.doc") }
-                .help("Copy the full displayed response as Markdown")
-                .accessibilityLabel("Copy full response")
-                .disabled(session.current == nil)
-            if session.hasStoredSession {
-                Button { session.reload() } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Reload saved messages").accessibilityLabel("Reload saved messages")
-                    .disabled(session.running || session.loadingHistory || session.reloading)
-            }
-            Spacer(minLength: 4)
-            if let provider = session.current?.provider {
-                Text(GeminiACP.agentLabel(provider)).font(.caption).foregroundStyle(DeskStyle.muted)
-            }
-            if session.index < session.replies.count - 1 {
-                Button("Latest") { session.index = session.replies.count - 1 }
-            }
-            Button { session.index -= 1 } label: { Image(systemName: "arrow.left") }.disabled(session.index == 0)
-            Text(session.replies.isEmpty ? "0 / 0" : "\(session.index + 1) / \(session.replies.count)").font(.caption.monospaced())
-            Button { session.index += 1 } label: { Image(systemName: "arrow.right") }.disabled(session.index >= session.replies.count - 1)
-        }.buttonStyle(DeskButtonStyle(compact: true)).padding(14)
-    }
+
     private var inputHeight: CGFloat {
         let key = HeightKey(text: session.instruction, width: inputWidth)
         if let cached = heightCache.value, cached.key == key { return cached.height }

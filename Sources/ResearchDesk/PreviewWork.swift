@@ -19,18 +19,25 @@ final class PreviewContent: @unchecked Sendable {
     let text: String?
     init(data: Data, extension ext: String, fullResolution: Bool = false) {
         if ["png", "jpg", "jpeg", "gif", "tiff", "tif", "bmp", "heic", "webp"].contains(ext) {
-            if ext == "gif" || fullResolution { image = NSImage(data: data) }
-            else if let source = CGImageSourceCreateWithData(data as CFData, nil),
-                    let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 2400,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceShouldCacheImmediately: true
-                    ] as CFDictionary) {
-                let bitmap = NSBitmapImageRep(cgImage: thumbnail)
-                let preview = NSImage(size: bitmap.size)
-                preview.addRepresentation(bitmap)
-                image = preview
+            if let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) {
+                let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+                let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
+                let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+                let pixels = width * height
+                let frames = CGImageSourceGetCount(source)
+                if pixels > 0 && ((ext == "gif" && pixels * Double(frames) <= 32_000_000) || (fullResolution && ext != "gif" && pixels <= 16_000_000)) {
+                    image = NSImage(data: data)
+                } else if let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: fullResolution ? 4096 : 2400,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true
+                ] as CFDictionary) {
+                    let bitmap = NSBitmapImageRep(cgImage: thumbnail)
+                    let preview = NSImage(size: bitmap.size)
+                    preview.addRepresentation(bitmap)
+                    image = preview
+                } else { image = nil }
             } else { image = nil }
             text = nil
         } else {

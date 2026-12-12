@@ -164,77 +164,83 @@ struct SharedSkillsPane: View {
     private var selected: SharedSkill? { skills.first { $0.id == selection } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Text(onAttach == nil ? "Shared skills" : "Choose a skill").font(DeskTypography.detailTitle)
-                Spacer()
+        VStack(spacing: 0) {
+            DeskSettingsHeader(title: onAttach == nil ? "Shared skills" : "Choose a skill",
+                               subtitle: "Reusable instructions for your agents", symbol: "sparkle", busy: busy, dismiss: { dismiss() }) {
                 if busy { ProgressView().controlSize(.small) }
                 Button("Import ZIP…", systemImage: "plus", action: chooseZIP)
                     .buttonStyle(DeskButtonStyle(compact: true)).disabled(busy)
-                Button { dismiss() } label: { Image(systemName: "xmark") }
-                    .buttonStyle(DeskButtonStyle(compact: true))
-                    .help("Close").accessibilityLabel("Close").disabled(busy)
             }
-            if !error.isEmpty { DeskErrorBanner(message: error, title: "Skills", onDismiss: { error = "" }) }
-            if skills.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "square.stack").font(.title2)
-                    Text("Import a skill ZIP to get started.").font(DeskTypography.control)
-                }
-                .foregroundStyle(DeskStyle.muted)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(skills) { skill in
-                            let isSelected = selection == skill.id
-                            Button {
-                                selection = skill.id
-                                preview = false
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "doc.text").foregroundStyle(DeskStyle.muted)
-                                    Text(skill.name).font(DeskTypography.controlLabel).lineLimit(1)
-                                    Spacer(minLength: 6)
-                                    if isSelected { Image(systemName: "checkmark").foregroundStyle(DeskStyle.highlight) }
-                                }
-                                .padding(9).contentShape(Rectangle())
-                                .background(isSelected ? DeskStyle.highlight.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: DeskRadius.control))
-                            }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
+            Divider().overlay(DeskStyle.edge)
+            DeskSettingsContent(maximumHeight: 580) {
+                VStack(alignment: .leading, spacing: 16) {
+                    if !error.isEmpty { DeskErrorBanner(message: error, title: "Skills", onDismiss: { error = "" }) }
+                    if skills.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "square.stack").font(.title2)
+                            Text("Import a skill ZIP to get started.").font(DeskTypography.control)
                         }
-                    }.padding(5)
-                }
-                .frame(maxHeight: .infinity)
-                .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
-                if let skill = selected {
-                    DisclosureGroup("Preview instructions", isExpanded: $preview) {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(skill.files.joined(separator: " · "))
-                                    .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
-                                Text(skill.instructions).font(DeskTypography.code)
-                            }
-                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                        }.frame(height: 128)
-                    }.font(DeskTypography.control)
-                }
-            }
-            if let project, let onAttach {
-                TextField("Target file or folder (optional)", text: $target)
-                    .textFieldStyle(DeskFieldStyle()).disabled(busy)
-                HStack {
-                    if project.isRemote {
-                        Text("Copies to " + project.host)
-                            .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                        .foregroundStyle(DeskStyle.muted)
+                        .frame(maxWidth: .infinity).padding(.vertical, 32)
+                    } else {
+                        DeskSettingsContent(maximumHeight: 210) {
+                            VStack(spacing: 4) {
+                                ForEach(skills) { skill in
+                                    let isSelected = selection == skill.id
+                                    Button {
+                                        selection = skill.id
+                                        preview = false
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: "doc.text").foregroundStyle(DeskStyle.muted)
+                                                .frame(width: 28, height: 28)
+                                                .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 8))
+                                            Text(skill.name).font(DeskTypography.controlLabel).lineLimit(1)
+                                            Spacer(minLength: 6)
+                                            if isSelected { Image(systemName: "checkmark.circle.fill").foregroundStyle(DeskStyle.highlight) }
+                                        }
+                                        .padding(9).contentShape(Rectangle())
+                                        .background(isSelected ? DeskStyle.highlight.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+                                    }.buttonStyle(DeskSidebarRowStyle(selected: isSelected)).accessibilityAddTraits(isSelected ? .isSelected : [])
+                                }
+                            }.padding(5)
+                        }
+                        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
+                        .overlay(RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 0.5))
+                        if let skill = selected {
+                            DisclosureGroup("Preview instructions", isExpanded: $preview) {
+                                DeskSettingsContent(maximumHeight: 240) {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Text(skill.files.joined(separator: " · "))
+                                            .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                                        Text(skill.instructions).font(DeskTypography.code)
+                                    }
+                                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                                }
+                                .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+                            }.font(DeskTypography.control)
+                                .padding(12)
+                                .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
+                                .overlay(RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 0.5))
+                        }
                     }
-                    Spacer()
-                    Button("Attach to draft") { attach(project, onAttach: onAttach) }
-                        .buttonStyle(DeskButtonStyle(prominent: true)).disabled(selected == nil || busy)
-                }
+                    if let project, let onAttach {
+                        TextField("Target file or folder (optional)", text: $target)
+                            .textFieldStyle(DeskFieldStyle()).disabled(busy)
+                        HStack {
+                            if project.isRemote {
+                                Text("Copies to " + project.host)
+                                    .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                            }
+                            Spacer()
+                            Button("Attach to draft") { attach(project, onAttach: onAttach) }
+                                .buttonStyle(DeskButtonStyle(prominent: true)).disabled(selected == nil || busy)
+                        }
+                    }
+                }.padding(24)
             }
         }
-        .padding(20).frame(width: onAttach == nil ? 470 : 430, height: preview ? 470 : 330)
-        .background(DeskStyle.background)
+        .deskSettingsSheet(width: 560)
         .interactiveDismissDisabled(busy)
         .onAppear { reload() }
     }

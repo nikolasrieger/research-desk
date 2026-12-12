@@ -114,11 +114,17 @@ struct WorkspaceBrowser: View {
 }
 
 @MainActor final class BrowserWebViewStore: ObservableObject {
+    private static let stores = NSHashTable<BrowserWebViewStore>.weakObjects()
     private var views: [UUID: WKWebView] = [:]
     private var recency: [UUID] = []
     let capacity: Int
     var retainedIDs: [UUID] { recency }
-    init(capacity: Int = 4) { self.capacity = max(1, capacity) }
+    init(capacity: Int = 4) { self.capacity = max(1, capacity); Self.stores.add(self) }
+    static func releaseInactiveViews() {
+        for store in stores.allObjects {
+            for id in store.recency.dropLast() { store.remove(id) }
+        }
+    }
     func view(for id: UUID) -> (WKWebView, Bool) {
         recency.removeAll { $0 == id }
         recency.append(id)

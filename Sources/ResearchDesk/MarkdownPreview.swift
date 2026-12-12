@@ -20,13 +20,19 @@ private final class MarkdownRenderCache: @unchecked Sendable {
     static let shared = MarkdownRenderCache()
     let blocks = NSCache<NSString, Blocks>()
     let inline = NSCache<NSString, Inline>()
-    init() { blocks.totalCostLimit = 8_000_000; inline.totalCostLimit = 8_000_000 }
+    init() {
+        blocks.totalCostLimit = 8_000_000; blocks.countLimit = 128
+        inline.totalCostLimit = 8_000_000; inline.countLimit = 2048
+    }
+    func clear() { blocks.removeAllObjects(); inline.removeAllObjects() }
 }
 
 struct MarkdownPreview: View, Equatable {
+    static func clearRenderCache() { MarkdownRenderCache.shared.clear() }
     let source: String
     var rendersTables = false
     var linksFilePaths = false
+    var scrollsVertically = true
 
     private var blocks: [MarkdownBlock] {
         let key = ((rendersTables ? "tables:" : "plain:") + source) as NSString
@@ -112,7 +118,14 @@ struct MarkdownPreview: View, Equatable {
     }
 
     var body: some View {
-        ScrollView(.vertical) {
+        if scrollsVertically {
+            ScrollView(.vertical) { content }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
             LazyVStack(alignment: .leading, spacing: 16) {
                 ForEach(blocks) { block in
                     switch block.kind {
@@ -167,7 +180,6 @@ struct MarkdownPreview: View, Equatable {
             .frame(maxWidth: .infinity)
             .padding(32)
             .textSelection(.enabled)
-        }
     }
 
     @ViewBuilder private func prose(_ source: String) -> some View {

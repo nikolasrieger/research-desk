@@ -18,6 +18,7 @@ final class RenderWorkCache: @unchecked Sendable {
         widths.totalCostLimit = 2_000_000
         widths.countLimit = 128
     }
+    func clear() { lines.removeAllObjects(); widths.removeAllObjects() }
     func diffLines(_ source: String) -> [String] {
         let key = source as NSString
         if let cached = lines.object(forKey: key) { return cached.value }
