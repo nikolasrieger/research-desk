@@ -34,11 +34,7 @@ Session history is shown from the local cache immediately and checked again when
 For an optimized packaged build:
 
 ```sh
-swift build -c release --disable-sandbox
-cp .build/release/ResearchDesk "/Applications/Research Desk.app"/Contents/MacOS/ResearchDesk
-rm -rf "/Applications/Research Desk.app"/Contents/Resources/ResearchDesk_ResearchDesk.bundle
-cp -R .build/release/ResearchDesk_ResearchDesk.bundle "/Applications/Research Desk.app"/Contents/Resources/
-codesign --force --sign - "/Applications/Research Desk.app"
+tools/build_app.sh
 ```
 
 Claude consoles support mouse-wheel and trackpad scrolling, with up/down page controls in the console header. Normal terminal output retains up to 20,000 lines. Interactive applications that enable mouse reporting receive wheel events; full-screen applications without mouse reporting receive page keys. Shift-scroll accesses terminal scrollback instead of sending wheel events when mouse reporting is active.
@@ -56,7 +52,7 @@ In **Notes → Preview**, click an image to open the detail viewer. Use +/− or
 
 ### Message-based agent console
 
-Run `tools/build_debug_brief.sh`, then open `dist/ResearchDeskDebug.app`. This separate app has its own bundle identifier, preferences, and `ResearchDeskDebug` workspace storage, initially seeded from the normal workspace list. It does not replace `/Applications/Research Desk.app`.
+Run `tools/build_app.sh` to build and update the single production app at `/Applications/Research Desk.app`, then reopen it. The script removes obsolete packaged copies from `dist` while retaining workspace data and preferences.
 
 The project **Agent console** uses the message-based view in both release and debug builds. The other views retain their existing UI. This console currently supports Claude Code, locally or over SSH, using the existing CLI installation and login on that machine. Send instructions, browse final Markdown responses, inspect live tool activity, and approve or decline requested tool actions. **Resume** loads recent saved final responses (up to the last 8 MB / 40 responses); new responses stay in memory for this debug run and also in Claude's own saved session. Intermediate messages are excluded from the response viewer.
 

@@ -127,6 +127,7 @@ struct NoteImageDetail: View {
 
 @MainActor final class ProjectNote: ObservableObject {
     @Published var text: String
+    @Published var comments: [NoteComment] = []
     init(text: String) { self.text = text }
 }
 
@@ -139,6 +140,9 @@ struct NotesPane: View {
         self.model = model
         self.note = model.note(for: project)
     }
+    @AppStorage("notesCommentsVisible") private var commentsVisible = true
+    @State private var activeComment: UUID?
+    @State private var commentJump: NoteCommentJump?
     @State private var preview = false
     @State private var chooseImage = false
     @State private var noteSelection: NSRange?
@@ -165,11 +169,21 @@ struct NotesPane: View {
                 Button("Replace") { openFind(replace: true) }
                     .keyboardShortcut("f", modifiers: [.command, .option])
                     .hidden().frame(width: 0, height: 0)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { commentsVisible.toggle() }
+                } label: {
+                    Label("Comments (\(note.comments.filter { !$0.resolved }.count))", systemImage: "text.bubble")
+                }
+                .buttonStyle(DeskButtonStyle(compact: true))
+                .foregroundStyle(commentsVisible ? DeskStyle.highlight : DeskStyle.muted)
+                .help("Show or hide comments")
                 Button("Add image", systemImage: "photo.badge.plus") { chooseImage = true }
                     .labelStyle(.iconOnly).buttonStyle(DeskButtonStyle(compact: true))
                     .help("Add image").accessibilityLabel("Add image")
             }
             if showFind { findBar }
+            HStack(alignment: .top, spacing: 18) {
+            Group {
             if preview {
                 MarkdownPreview(source: note.text, rendersTables: true, linksFilePaths: true).equatable()
                     .environment(\.openURL, OpenURLAction { url in
@@ -177,8 +191,27 @@ struct NotesPane: View {
                         linkedPath = path; return .handled
                     })
             } else {
-                NotesEditor(text: Binding(get: { note.text }, set: { model.setNote($0, for: project) }), findRequest: findRequest, selection: $noteSelection, insertion: $imageInsertion)
+                NotesEditor(text: Binding(get: { note.text }, set: { model.setNote($0, for: project) }), findRequest: findRequest, selection: $noteSelection, insertion: $imageInsertion,
+                    comments: note.comments, activeComment: activeComment, commentJump: commentJump,
+                    addComment: addComment, selectComment: { id in
+                        activeComment = id; commentsVisible = true
+                    })
                     .accessibilityLabel("Project notes Markdown")
+            }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if commentsVisible {
+                NoteCommentsSidebar(comments: $note.comments, activeID: $activeComment, select: { comment in
+                    activeComment = comment.id
+                    if let range = comment.range {
+                        preview = false
+                        commentJump = NoteCommentJump(range: range)
+                    }
+                }, save: { model.saveNoteComments(for: project) }, close: {
+                    withAnimation { commentsVisible = false }
+                })
+                .frame(width: 290)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
             }
         }.padding(20)
             .onDisappear { model.flushNotes() }
@@ -202,6 +235,15 @@ struct NotesPane: View {
                     preview = false
                 }
             }
+    }
+
+    private func addComment(_ range: NSRange) {
+        guard range.length > 0, NSMaxRange(range) <= (note.text as NSString).length else { return }
+        let comment = NoteComment(quote: (note.text as NSString).substring(with: range), location: range.location, length: range.length)
+        note.comments.append(comment)
+        activeComment = comment.id
+        commentsVisible = true
+        model.saveNoteComments(for: project)
     }
 
     private var findBar: some View {
@@ -292,10 +334,16 @@ struct NotesEditor: NSViewRepresentable {
     var selection: Binding<NSRange?> = .constant(nil)
     var insertion: Binding<NoteImageInsertion?> = .constant(nil)
 
+    var comments: [NoteComment] = []
+    var activeComment: UUID?
+    var commentJump: NoteCommentJump?
+    var addComment: (NSRange) -> Void = { _ in }
+    var selectComment: (UUID) -> Void = { _ in }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
+        let scroll = CommentTextView.scrollableTextView()
         guard let editor = scroll.documentView as? NSTextView else { return scroll }
         scroll.drawsBackground = false
         editor.drawsBackground = false
@@ -309,6 +357,10 @@ struct NotesEditor: NSViewRepresentable {
         editor.textContainerInset = NSSize(width: 5, height: 7)
         editor.string = text
         editor.delegate = context.coordinator
+        if let editor = editor as? CommentTextView {
+            editor.addComment = { range in context.coordinator.parent.addComment(range) }
+            editor.openComment = { id in context.coordinator.parent.selectComment(id) }
+        }
         editor.setAccessibilityLabel("Project notes Markdown")
         return scroll
     }
@@ -318,6 +370,20 @@ struct NotesEditor: NSViewRepresentable {
         coordinator.parent = self
         guard let editor = scroll.documentView as? NSTextView else { return }
         if editor.string != text { editor.string = text }
+        if let editor = editor as? CommentTextView { editor.comments = comments }
+        editor.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: (text as NSString).length))
+        for comment in comments where !comment.resolved {
+            if let range = comment.range, NSMaxRange(range) <= (text as NSString).length {
+                editor.layoutManager?.addTemporaryAttribute(.backgroundColor, value: NSColor.systemOrange.withAlphaComponent(comment.id == activeComment ? 0.32 : 0.14), forCharacterRange: range)
+            }
+        }
+        if let jump = commentJump, coordinator.lastJump != jump.id {
+            coordinator.lastJump = jump.id
+            if NSMaxRange(jump.range) <= (text as NSString).length {
+                editor.setSelectedRange(jump.range)
+                editor.scrollRangeToVisible(jump.range)
+            }
+        }
         if let insertion = insertion.wrappedValue, coordinator.lastInsertion != insertion.id {
             coordinator.lastInsertion = insertion.id
             DispatchQueue.main.async { [weak editor] in
@@ -340,6 +406,7 @@ struct NotesEditor: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: NotesEditor
+        var lastJump: UUID?
         var lastRequest: UUID?
         var lastInsertion: UUID?
         init(_ parent: NotesEditor) { self.parent = parent }

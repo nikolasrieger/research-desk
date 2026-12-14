@@ -749,6 +749,8 @@ enum Command {
     func note(for project: Project) -> ProjectNote {
         if let note = projectNotes[project.id] { return note }
         let note = ProjectNote(text: notes[project.id] ?? "")
+        if let data = defaults.data(forKey: "noteComments." + project.id.uuidString),
+           let comments = try? JSONDecoder().decode([NoteComment].self, from: data) { note.comments = comments }
         projectNotes[project.id] = note
         return note
     }
@@ -841,13 +843,22 @@ enum Command {
 
     func setNote(_ text: String, for project: Project) {
         guard notes[project.id] != text else { return }
+        let note = note(for: project)
+        note.comments = NoteComment.rebase(note.comments, from: note.text, to: text)
         notes[project.id] = text
-        note(for: project).text = text
+        note.text = text
+        saveNoteComments(for: project)
         notesNeedSaving = true
         noteSaveTask?.cancel()
         noteSaveTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
             self?.flushNotes()
+        }
+    }
+
+    func saveNoteComments(for project: Project) {
+        if let data = try? JSONEncoder().encode(note(for: project).comments) {
+            defaults.set(data, forKey: "noteComments." + project.id.uuidString)
         }
     }
 

@@ -3,6 +3,34 @@ import AppKit
 @testable import ResearchDesk
 
 final class NotesTests: XCTestCase {
+    func testCommentAnchorsFollowUnicodeInsertionAndDetachWhenEdited() {
+        let comment = NoteComment(quote: "tea", location: 3, length: 3)
+        let moved = NoteComment.rebase([comment], from: "🦔 tea", to: "Hello 🦔 tea")[0]
+        XCTAssertEqual(moved.location, 9)
+        let detached = NoteComment.rebase([moved], from: "Hello 🦔 tea", to: "Hello 🦔 coffee")[0]
+        XCTAssertNil(detached.location)
+        XCTAssertEqual(detached.quote, "tea")
+        XCTAssertEqual(detached.id, comment.id)
+    }
+
+    @MainActor
+    func testCommentsPersistIndependentlyPerProject() throws {
+        let domain = "ResearchDesk.CommentsTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let model = DeskModel(defaults: defaults, loadWorkspace: false)
+        let first = Project(name: "First", path: "/tmp/first")
+        let second = Project(name: "Second", path: "/tmp/second")
+        model.setNote("passage", for: first)
+        var comment = NoteComment(quote: "passage", location: 0, length: 7)
+        comment.body = "Check this claim"
+        model.note(for: first).comments = [comment]
+        model.saveNoteComments(for: first)
+        let reopened = DeskModel(defaults: defaults, loadWorkspace: false)
+        XCTAssertEqual(reopened.note(for: first).comments, [comment])
+        XCTAssertTrue(reopened.note(for: second).comments.isEmpty)
+    }
+
     @MainActor
     func testPendingNotesFlushLatestEditsAcrossProjects() throws {
         let domain = "ResearchDesk.NotesTests." + UUID().uuidString
