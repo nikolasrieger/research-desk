@@ -377,7 +377,7 @@ struct BriefAttachment: Identifiable {
     @Published var running = false {
         didSet {
             idleDisconnectTask?.cancel()
-            if !running && transport != nil {
+            if !running && transport != nil && agent != "claude" {
                 idleDisconnectTask = Task { [weak self] in
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                     self?.releaseIdleConnection()
@@ -401,6 +401,7 @@ struct BriefAttachment: Identifiable {
     private var receivedResult = false
     private var resultFailed = false
     private var finalResponse = BriefFinalResponse()
+    private var backgroundTaskIDs: Set<String> = []
     private var seenToolIDs: Set<String> = []
     private var pendingAttachments: [BriefAttachment] = []
     private var carriesProviderHistory = false
@@ -452,7 +453,7 @@ struct BriefAttachment: Identifiable {
     func useSession(_ saved: SavedAgentSession) {
         guard !running, !loadingHistory, saved.agent == agent, (agent != "claude" ? saved.id.range(of: #"^[A-Za-z0-9_-]{1,255}$"#, options: .regularExpression) != nil : UUID(uuidString: saved.id) != nil) else { return }
         let previous = transport; transport = nil; previous?.stop()
-        jobsInstructionsSent = false
+        jobsInstructionsSent = false; backgroundTaskIDs.removeAll()
         sessionID = saved.id; resume = true; title = saved.title; error = ""; interrupted = false
         let snapshot = AgentTranscriptStore.snapshot(project, id: saved.id, agent: agent)
         providerHandoff = snapshot?.handoff
@@ -490,7 +491,7 @@ struct BriefAttachment: Identifiable {
         guard !running, !loadingHistory else { return }
         let previous = transport; transport = nil; previous?.stop()
         sessionID = UUID().uuidString.lowercased(); resume = false; historyLoadFailed = false
-        contextUsage = ChatContextUsage(); jobsInstructionsSent = false
+        contextUsage = ChatContextUsage(); jobsInstructionsSent = false; backgroundTaskIDs.removeAll()
         providerHandoff = nil; carriesProviderHistory = false
         replies.removeAll(); index = 0; progress.removeAll(); permissions.removeAll(); attachments.removeAll()
         error = ""; status = "Ready for an instruction"
@@ -810,6 +811,10 @@ struct BriefAttachment: Identifiable {
             if let detail = event["error"] as? [String: Any], let message = detail["message"] as? String {
                 error = message; status = message; resultFailed = true; interrupted = true
             }
+            if let taskID = event["task_id"] as? String {
+                if event["subtype"] as? String == "task_started" { backgroundTaskIDs.insert(taskID) }
+                if event["subtype"] as? String == "task_notification" { backgroundTaskIDs.remove(taskID) }
+            }
             if event["subtype"] as? String == "init" {
                 if let id = event["session_id"] as? String { sessionID = id }
                 if let model = event["model"] as? String { activeModel = model }
@@ -828,6 +833,15 @@ struct BriefAttachment: Identifiable {
                 error = message; status = message; resultFailed = true; interrupted = true
             }
         case "assistant":
+            // Claude can start another turn for a task notification or scheduled prompt.
+            // Its previous result must not leak into the new turn's accumulator.
+            if event["parent_tool_use_id"] as? String == nil, event["isSidechain"] as? Bool != true,
+               !running || receivedResult {
+                finalResponse = BriefFinalResponse()
+                receivedResult = false; resultFailed = false; interrupted = false; error = ""
+                if !running { pendingInstruction = "Background update"; pendingAttachments = [] }
+                running = true; status = "Claude is working…"
+            }
             if event["error"] != nil {
                 let message = event["message"] as? [String: Any]
                 let text = (message?["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
@@ -884,10 +898,17 @@ struct BriefAttachment: Identifiable {
                     index = replies.count - 1
                     log("Final response received")
                 } else {
-                    error = "Claude completed this turn without a text response. No empty response was added. You can ask a follow-up."
-                    log("Turn completed without a text response")
+                    if !backgroundTaskIDs.isEmpty {
+                        status = "Waiting for background tasks…"
+                        log(status)
+                        return
+                    }
+                    interrupted = true; resultFailed = true
+                    error = "Claude ended this turn without a text response. Continue the conversation to finish the request."
+                    log("Turn ended without a text response")
                 }
             }
+            finalResponse = BriefFinalResponse()
             let didCompact = compacting && compactionConfirmed && !resultFailed
             compacting = false
             running = false
@@ -974,7 +995,8 @@ struct BriefAttachment: Identifiable {
         log((allow ? "Approved once: " : "Declined: ") + permission.tool)
     }
     var hasIdleConnection: Bool {
-        transport != nil && !running && !loadingModels && !changingModel && !compacting && !closingIdleConnection && queuedPrompt == nil && permissions.isEmpty && codexQuestions.isEmpty
+        // Claude handles scheduled prompts and background notifications on this connection.
+        agent != "claude" && transport != nil && !running && !loadingModels && !changingModel && !compacting && !closingIdleConnection && queuedPrompt == nil && permissions.isEmpty && codexQuestions.isEmpty
     }
     func releaseIdleConnection() {
         guard hasIdleConnection else { return }

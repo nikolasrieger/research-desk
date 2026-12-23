@@ -3,6 +3,43 @@ import AppKit
 @testable import ResearchDesk
 
 final class NotesTests: XCTestCase {
+    @MainActor
+    func testWorkspaceTabsAndNavigationSurviveModelRecreation() throws {
+        let domain = "ResearchDesk.NavigationTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let first = Project(name: "First", path: "/tmp/first")
+        let second = Project(name: "Second", path: "/tmp/second")
+        let model = DeskModel(defaults: defaults, loadWorkspace: false)
+        model.projectTabs[first.id] = 3
+        model.projectTabs[second.id] = 7
+        model.selected = second.id
+        model.ideasSelected = true
+        let reopened = DeskModel(defaults: defaults, loadWorkspace: false)
+        XCTAssertEqual(reopened.projectTabs, [first.id: 3, second.id: 7])
+        XCTAssertEqual(defaults.string(forKey: "selectedWorkspaceID"), second.id.uuidString)
+        XCTAssertTrue(reopened.ideasSelected)
+        XCTAssertFalse(reopened.statisticsSelected)
+    }
+
+    @MainActor
+    func testEditorScrollRestoresAndSavesWithoutDisappearing() async throws {
+        let domain = "ResearchDesk.ScrollTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set(420.0, forKey: "first")
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        scroll.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 2000))
+        let state = NoteEditorScrollState(scroll: scroll, key: "first", defaults: defaults)
+        await Task.yield()
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(scroll.contentView.bounds.minY, 420, accuracy: 1)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 800))
+        XCTAssertEqual(defaults.double(forKey: "first"), 800, accuracy: 1)
+        XCTAssertNil(defaults.object(forKey: "second"))
+        withExtendedLifetime(state) {}
+    }
+
     func testCommentAnchorsFollowUnicodeInsertionAndDetachWhenEdited() {
         let comment = NoteComment(quote: "tea", location: 3, length: 3)
         let moved = NoteComment.rebase([comment], from: "🦔 tea", to: "Hello 🦔 tea")[0]

@@ -33,6 +33,7 @@ struct MarkdownPreview: View, Equatable {
     var rendersTables = false
     var linksFilePaths = false
     var scrollsVertically = true
+    var scrollStorageKey: String? = nil
 
     private var blocks: [MarkdownBlock] {
         let key = ((rendersTables ? "tables:" : "plain:") + source) as NSString
@@ -119,7 +120,11 @@ struct MarkdownPreview: View, Equatable {
 
     var body: some View {
         if scrollsVertically {
-            ScrollView(.vertical) { content }
+            if let scrollStorageKey {
+                SavedMarkdownScroll(storageKey: scrollStorageKey) { content }
+            } else {
+                ScrollView(.vertical) { content }
+            }
         } else {
             content
         }
@@ -176,6 +181,7 @@ struct MarkdownPreview: View, Equatable {
                     }
                 }
             }
+            .scrollTargetLayout()
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity)
             .padding(32)
@@ -379,5 +385,25 @@ private struct MarkdownCodeBlock: View {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             copied = false
         }
+    }
+}
+
+private struct SavedMarkdownScroll<Content: View>: View {
+    let storageKey: String
+    let content: Content
+    @State private var position: Int?
+    private let defaults = UserDefaults(suiteName: WorkspaceStorage.domain) ?? .standard
+    init(storageKey: String, @ViewBuilder content: () -> Content) {
+        self.storageKey = storageKey
+        self.content = content()
+        let defaults = UserDefaults(suiteName: WorkspaceStorage.domain) ?? .standard
+        self._position = State(initialValue: defaults.object(forKey: storageKey) as? Int)
+    }
+    var body: some View {
+        ScrollView(.vertical) { content }
+            .scrollPosition(id: $position, anchor: .top)
+            .onChange(of: position) { _, value in
+                if let value { defaults.set(value, forKey: storageKey) }
+            }
     }
 }

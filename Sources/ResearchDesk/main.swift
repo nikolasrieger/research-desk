@@ -715,9 +715,9 @@ enum Command {
     let papers = PaperLibrary()
     @Published var projects: [Project] = []
     @Published var snapshots: [UUID: Snapshot] = [:]
-    @Published var selected: UUID?
-    @Published var ideasSelected = false
-    @Published var statisticsSelected = false
+    @Published var selected: UUID? { didSet { saveSelection() } }
+    @Published var ideasSelected = false { didSet { defaults.set(ideasSelected, forKey: "ideasSelected") } }
+    @Published var statisticsSelected = false { didSet { defaults.set(statisticsSelected, forKey: "statisticsSelected") } }
     @Published var storageError = ""
     @Published var busy = false
     @Published var showLocalFolder = false
@@ -731,7 +731,11 @@ enum Command {
     @Published var terminals: [UUID: AgentSession] = [:]
     @Published var history: [UUID: [SavedAgentSession]] = [:]
     @Published var historyLoading: Set<UUID> = []
-    @Published var projectTabs: [UUID: Int] = [:]
+    @Published var projectTabs: [UUID: Int] = [:] {
+        didSet {
+            if let data = try? JSONEncoder().encode(projectTabs) { defaults.set(data, forKey: "projectTabs") }
+        }
+    }
     private var fileBrowsers: [UUID: FileBrowserModel] = [:]
     private var historyChecked: [UUID: Date] = [:]
     private var historyAttempted: [UUID: Date] = [:]
@@ -764,6 +768,12 @@ enum Command {
     init(defaults: UserDefaults = UserDefaults(suiteName: WorkspaceStorage.domain) ?? .standard,
          loadWorkspace: Bool = true) {
         self.defaults = defaults
+        if let data = defaults.data(forKey: "projectTabs"),
+           let stored = try? JSONDecoder().decode([UUID: Int].self, from: data) {
+            projectTabs = stored.filter { (1...7).contains($0.value) }
+        }
+        ideasSelected = defaults.bool(forKey: "ideasSelected")
+        statisticsSelected = defaults.bool(forKey: "statisticsSelected")
         guard loadWorkspace else { return }
         let legacy = UserDefaults(suiteName: "ResearchDesk")
         for key in ["sessionHistory", "favoriteSessionKeys", "projectNotes"] {
@@ -1552,7 +1562,7 @@ struct ProjectDetail: View {
     }
 
     private var notesPane: some View {
-        NotesPane(project: project, model: model)
+        NotesPane(project: project, model: model).id(project.id)
     }
 
     private func launcher(_ name: String, symbol: String) -> some View {

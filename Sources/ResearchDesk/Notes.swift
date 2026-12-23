@@ -139,6 +139,7 @@ struct NotesPane: View {
         self.project = project
         self.model = model
         self.note = model.note(for: project)
+        self._preview = State(initialValue: (UserDefaults(suiteName: WorkspaceStorage.domain) ?? .standard).bool(forKey: "notes.preview." + project.id.uuidString))
     }
     @AppStorage("notesCommentsVisible") private var commentsVisible = true
     @State private var activeComment: UUID?
@@ -185,13 +186,14 @@ struct NotesPane: View {
             HStack(alignment: .top, spacing: 18) {
             Group {
             if preview {
-                MarkdownPreview(source: note.text, rendersTables: true, linksFilePaths: true).equatable()
+                MarkdownPreview(source: note.text, rendersTables: true, linksFilePaths: true, scrollStorageKey: "notes.previewScroll." + project.id.uuidString).equatable()
                     .environment(\.openURL, OpenURLAction { url in
                         guard let path = AgentFileLink.path(url, project: project) else { return .systemAction }
                         linkedPath = path; return .handled
                     })
             } else {
                 NotesEditor(text: Binding(get: { note.text }, set: { model.setNote($0, for: project) }), findRequest: findRequest, selection: $noteSelection, insertion: $imageInsertion,
+                    scrollStorageKey: "notes.editorScroll." + project.id.uuidString,
                     comments: note.comments, activeComment: activeComment, commentJump: commentJump,
                     addComment: addComment, selectComment: { id in
                         activeComment = id; commentsVisible = true
@@ -215,6 +217,9 @@ struct NotesPane: View {
             }
         }.padding(20)
             .onDisappear { model.flushNotes() }
+            .onChange(of: preview) { _, value in
+                (UserDefaults(suiteName: WorkspaceStorage.domain) ?? .standard).set(value, forKey: "notes.preview." + project.id.uuidString)
+            }
             .onChange(of: project.id) { _, _ in noteSelection = nil; imageInsertion = nil }
             .sheet(isPresented: Binding(get: { linkedPath != nil }, set: { if !$0 { linkedPath = nil } })) {
                 if let linkedPath {
@@ -334,6 +339,7 @@ struct NotesEditor: NSViewRepresentable {
     var selection: Binding<NSRange?> = .constant(nil)
     var insertion: Binding<NoteImageInsertion?> = .constant(nil)
 
+    var scrollStorageKey: String?
     var comments: [NoteComment] = []
     var activeComment: UUID?
     var commentJump: NoteCommentJump?
@@ -361,6 +367,7 @@ struct NotesEditor: NSViewRepresentable {
             editor.addComment = { range in context.coordinator.parent.addComment(range) }
             editor.openComment = { id in context.coordinator.parent.selectComment(id) }
         }
+        context.coordinator.scrollState = scrollStorageKey.map { NoteEditorScrollState(scroll: scroll, key: $0) }
         editor.setAccessibilityLabel("Project notes Markdown")
         return scroll
     }
@@ -405,6 +412,7 @@ struct NotesEditor: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
+        var scrollState: NoteEditorScrollState?
         var parent: NotesEditor
         var lastJump: UUID?
         var lastRequest: UUID?
@@ -481,4 +489,32 @@ struct NoteImagePicker: View {
                 .overlay { if busy { ProgressView("Importing image…").padding(24).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card)) } }
         }.background(DeskStyle.background).interactiveDismissDisabled(busy)
     }
+}
+
+/// Save continuously so quitting or sleeping does not depend on view disappearance.
+@MainActor final class NoteEditorScrollState {
+    private var observer: NSObjectProtocol?
+    private let defaults: UserDefaults
+    init(scroll: NSScrollView, key: String, defaults: UserDefaults = UserDefaults(suiteName: WorkspaceStorage.domain) ?? .standard) {
+        self.defaults = defaults
+        let offset = defaults.double(forKey: key)
+        DispatchQueue.main.async { [weak self, weak scroll] in
+            guard let self, let scroll else { return }
+            scroll.layoutSubtreeIfNeeded()
+            if let editor = scroll.documentView as? NSTextView, let container = editor.textContainer {
+                editor.layoutManager?.ensureLayout(for: container)
+            }
+            let maximum = max(0, (scroll.documentView?.bounds.height ?? 0) - scroll.contentView.bounds.height)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(maximum, max(0, offset))))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            scroll.contentView.postsBoundsChangedNotifications = true
+            self.observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self, weak scroll] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let scroll else { return }
+                    self.defaults.set(Double(max(0, scroll.contentView.bounds.minY)), forKey: key)
+                }
+            }
+        }
+    }
+    isolated deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 }

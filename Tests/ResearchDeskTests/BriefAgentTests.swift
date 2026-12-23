@@ -32,6 +32,8 @@ final class BriefAgentTests: XCTestCase {
         try consume(["type": "result", "result": "   ", "is_error": false])
         XCTAssertTrue(model.replies.isEmpty)
         XCTAssertTrue(model.error.contains("without a text response"))
+        XCTAssertTrue(model.interrupted)
+        XCTAssertNotEqual(model.status, "Ready for your next instruction")
         try consume(["type": "assistant", "apiBlockIndex": 0, "message": ["id": "final", "stop_reason": "end_turn", "content": [["type": "thinking", "thinking": "Hidden"]]]])
         try consume(["type": "assistant", "apiBlockIndex": 1, "message": ["id": "final", "stop_reason": "end_turn", "content": [["type": "text", "text": "First final paragraph."]]]])
         try consume(["type": "assistant", "apiBlockIndex": 2, "message": ["id": "final", "stop_reason": "end_turn", "content": [["type": "text", "text": "Second final paragraph."]]]])
@@ -39,6 +41,39 @@ final class BriefAgentTests: XCTestCase {
         try consume(["type": "result", "result": "", "is_error": false])
         XCTAssertEqual(model.replies.count, 1)
         XCTAssertEqual(model.current?.markdown, "First final paragraph.\n\nSecond final paragraph.")
+    }
+
+    @MainActor
+    func testBackgroundTurnDoesNotReusePreviousFinalResponse() throws {
+        let model = BriefAgentModel(project: Project(name: "Test", path: "/tmp"))
+        func consume(_ object: [String: Any]) throws { model.consume(try JSONSerialization.data(withJSONObject: object)) }
+        try consume(["type": "assistant", "message": ["id": "first", "content": [["type": "text", "text": "First answer"]]]])
+        try consume(["type": "result", "result": "First answer"])
+        XCTAssertFalse(model.running)
+        try consume(["type": "assistant", "message": ["id": "scheduled", "content": [["type": "text", "text": "Scheduled answer"]]]])
+        XCTAssertTrue(model.running)
+        try consume(["type": "result", "result": ""])
+        XCTAssertEqual(model.replies.map(\.markdown), ["First answer", "Scheduled answer"])
+        XCTAssertEqual(model.current?.instruction, "Background update")
+        XCTAssertTrue(model.hasUnreadReply)
+        XCTAssertFalse(model.running)
+    }
+
+    @MainActor
+    func testEmptyResultWaitsForOutstandingBackgroundTask() throws {
+        let model = BriefAgentModel(project: Project(name: "Test", path: "/tmp"))
+        func consume(_ object: [String: Any]) throws { model.consume(try JSONSerialization.data(withJSONObject: object)) }
+        model.running = true
+        try consume(["type": "system", "subtype": "task_started", "task_id": "task-1"])
+        try consume(["type": "result", "result": ""])
+        XCTAssertTrue(model.running)
+        XCTAssertTrue(model.error.isEmpty)
+        XCTAssertEqual(model.status, "Waiting for background tasks…")
+        try consume(["type": "system", "subtype": "task_notification", "task_id": "task-1"])
+        try consume(["type": "assistant", "message": ["id": "later", "content": [["type": "text", "text": "Task finished"]]]])
+        try consume(["type": "result", "result": ""])
+        XCTAssertEqual(model.current?.markdown, "Task finished")
+        XCTAssertFalse(model.running)
     }
 
     @MainActor
@@ -274,6 +309,8 @@ for raw in sys.stdin:
         }
         XCTAssertEqual(model.replies.count, 1, model.error)
         XCTAssertFalse(model.running)
+        XCTAssertFalse(model.hasIdleConnection, "Claude must keep listening for scheduled and background turns")
+        model.releaseIdleConnection()
         model.chooseModel("sonnet")
         for _ in 0..<100 {
             if !model.changingModel { break }
