@@ -2,6 +2,22 @@ import SwiftUI
 
 struct AddSSHWorkspacePane: View {
     @ObservedObject var model: DeskModel
+    var body: some View {
+        SSHConnectionSheet(title: "Add SSH workspace", hosts: model.sshHosts, selectedHost: $model.remoteHost, path: $model.remotePath,
+            allows: { connection in !model.projects.contains { ProjectSSHConnection(host: $0.host, path: $0.path).id == connection.id } }) { connection in
+                model.remoteHost = connection.host; model.remotePath = connection.path
+                model.addRemote()
+            }
+    }
+}
+
+struct SSHConnectionSheet: View {
+    let title: String
+    let hosts: [String]
+    @Binding var selectedHost: String
+    @Binding var path: String
+    var allows: (ProjectSSHConnection) -> Bool = { _ in true }
+    let save: (ProjectSSHConnection) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var presentedSheet: SetupSheet?
     @State private var authenticatedHost: String?
@@ -12,28 +28,30 @@ struct AddSSHWorkspacePane: View {
         var id: String { rawValue }
     }
 
-    private var host: String { model.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canAdd: Bool { !host.isEmpty && model.remotePath.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") }
+    private var host: String { selectedHost.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var connection: ProjectSSHConnection { ProjectSSHConnection(host: host, path: path) }
+    private var canAdd: Bool { connection.isValid && allows(connection) }
 
     var body: some View {
         VStack(spacing: 0) {
-            DeskSettingsHeader(title: "Add SSH workspace", subtitle: "Connect a project on your server", symbol: "network", dismiss: { dismiss() }) {
+            DeskSettingsHeader(title: title, symbol: "network", dismiss: { dismiss() }) {
                 EmptyView()
             }
             Divider().overlay(DeskStyle.edge)
             DeskSettingsContent(maximumHeight: 420) {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 18) {
                     connectionField
                     folderField
-                    Divider().overlay(DeskStyle.edge)
-                    authenticationRow
                 }.padding(24)
             }
             Divider().overlay(DeskStyle.edge)
             HStack(spacing: 10) {
+                Button("SSH login…", systemImage: authenticatedHost == host ? "checkmark" : "key") { presentedSheet = .login }
+                    .disabled(host.isEmpty)
+                    .help(authenticatedHost == host ? "Signed in. Open SSH login." : "SSH login")
                 Spacer()
                 Button("Cancel") { dismiss() }
-                Button("Add workspace") { model.addRemote() }
+                Button("Add", action: add)
                     .buttonStyle(DeskButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canAdd)
@@ -44,12 +62,12 @@ struct AddSSHWorkspacePane: View {
         .tint(DeskStyle.controlTint)
         .deskSettingsSheet()
         .onAppear { if !host.isEmpty { pathFocused = true } }
-        .onChange(of: model.remoteHost) { _, _ in authenticatedHost = nil }
+        .onChange(of: selectedHost) { _, _ in authenticatedHost = nil }
         .sheet(item: $presentedSheet) { sheet in
             switch sheet {
             case .folders:
-                ProjectFolderPicker(host: host, initialPath: model.remotePath.isEmpty ? "~" : model.remotePath) { folders in
-                    if let folder = folders.first { model.remotePath = folder.path }
+                ProjectFolderPicker(host: host, initialPath: path.isEmpty ? "~" : path) { folders in
+                    if let folder = folders.first { path = folder.path }
                 }
             case .login:
                 SSHLoginPane(host: host) { authenticatedHost = host }
@@ -59,17 +77,17 @@ struct AddSSHWorkspacePane: View {
 
     private var connectionField: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("SSH host").font(DeskTypography.controlLabel)
+            Text("Host").font(DeskTypography.controlLabel)
             Menu {
-                ForEach(model.sshHosts, id: \.self) { alias in
-                    Button { model.remoteHost = alias } label: {
-                        if alias == model.remoteHost { Label(alias, systemImage: "checkmark") }
+                ForEach(hosts, id: \.self) { alias in
+                    Button { selectedHost = alias } label: {
+                        if alias == selectedHost { Label(alias, systemImage: "checkmark") }
                         else { Text(alias) }
                     }
                 }
             } label: {
                 HStack(spacing: 10) {
-                    Text(host.isEmpty ? "Choose a host" : host)
+                    Text(host.isEmpty ? (hosts.isEmpty ? "No SSH hosts" : "Choose a host") : host)
                         .font(DeskTypography.code)
                         .foregroundStyle(host.isEmpty ? DeskStyle.muted : DeskStyle.accent)
                     Spacer()
@@ -83,45 +101,30 @@ struct AddSSHWorkspacePane: View {
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden)
             .frame(maxWidth: .infinity)
-            .disabled(model.sshHosts.isEmpty)
+            .disabled(hosts.isEmpty)
             .accessibilityLabel("SSH host")
             .accessibilityValue(host.isEmpty ? "No host selected" : host)
-            Text(model.sshHosts.isEmpty ? "No hosts found. Add a Host entry to ~/.ssh/config, then reopen this sheet." : "From your SSH configuration.")
-                .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
         }
     }
 
     private var folderField: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("Project folder").font(DeskTypography.controlLabel)
+            Text("Folder").font(DeskTypography.controlLabel)
             HStack(spacing: 10) {
-                TextField("/home/you/project", text: $model.remotePath)
+                TextField("/path/to/project", text: $path)
                     .textFieldStyle(DeskFieldStyle())
                     .focused($pathFocused)
                     .accessibilityLabel("Absolute project folder on the SSH server")
-                    .onSubmit { if canAdd { model.addRemote() } }
-                Button("Browse…", systemImage: "folder") { presentedSheet = .folders }
+                    .onSubmit(add)
+                Button("Browse…") { presentedSheet = .folders }
                     .disabled(host.isEmpty)
             }
-            Text("An absolute path on the server. Your files stay there.")
-                .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
         }
+    }
+    private func add() {
+        guard canAdd else { return }
+        save(connection)
+        dismiss()
     }
 
-    private var authenticationRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: authenticatedHost == host ? "checkmark" : "key")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(DeskStyle.muted).frame(width: 18)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(authenticatedHost == host ? "Signed in to \(host)" : "Password or verification code?")
-                    .font(DeskTypography.controlLabel)
-                Text(authenticatedHost == host ? "This connection is ready to use." : "Sign in before browsing if your server asks.")
-                    .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
-            }
-            Spacer(minLength: 10)
-            Button(authenticatedHost == host ? "Sign in again…" : "SSH login…") { presentedSheet = .login }
-                .disabled(host.isEmpty)
-        }
-    }
 }

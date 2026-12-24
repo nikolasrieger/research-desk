@@ -8,12 +8,22 @@ struct SavedAgentSession: Codable, Identifiable, Sendable {
     var workspace: String? = nil
     var name: String? = nil
     var executionHost: String? = nil
+    var targetHost: String? = nil
+    var targetPath: String? = nil
 
     func workingProject(in project: Project) -> Project {
         var working = project
         working.host = executionHost ?? project.host
         if let workspace, workspace.hasPrefix("/") { working.path = workspace }
         return working
+    }
+
+    func targetProject(in project: Project) -> Project {
+        var target = workingProject(in: project)
+        if let targetHost, let targetPath, targetPath.hasPrefix("/") {
+            target.host = targetHost; target.path = targetPath
+        } else if !target.isRemote && project.isRemote { target = project }
+        return target
     }
 
     var executionKey: String { (executionHost.map { "host:" + $0 } ?? "project") + ":" + agent + ":" + id }

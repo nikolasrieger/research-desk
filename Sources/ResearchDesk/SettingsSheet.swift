@@ -3,7 +3,7 @@ import AppKit
 
 struct DeskSettingsHeader<Actions: View>: View {
     let title: String
-    let subtitle: String
+    var subtitle: String = ""
     let symbol: String
     var busy = false
     let dismiss: () -> Void
@@ -19,7 +19,7 @@ struct DeskSettingsHeader<Actions: View>: View {
                 .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(DeskStyle.edge, lineWidth: 0.5))
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(DeskTypography.sheetTitle).accessibilityAddTraits(.isHeader)
-                Text(subtitle).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                if !subtitle.isEmpty { Text(subtitle).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted) }
             }
             Spacer(minLength: 12)
             actions()

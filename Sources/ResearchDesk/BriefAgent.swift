@@ -271,8 +271,8 @@ struct BriefAttachment: Identifiable {
         for chat in conversations.values.flatMap({ $0 }) { chat.releaseIdleConnection() }
     }
     func chats(for project: Project) -> [BriefAgentModel] { conversations[project.id] ?? [] }
-    func create(for project: Project, workingProject: Project? = nil, agent: String = "claude") -> BriefAgentModel {
-        let model = BriefAgentModel(project: workingProject ?? project, workspaceProject: project.isRemote && workingProject?.isRemote == false ? project : nil, agent: agent)
+    func create(for project: Project, workingProject: Project? = nil, workspaceProject: Project? = nil, agent: String = "claude") -> BriefAgentModel {
+        let model = BriefAgentModel(project: workingProject ?? project, workspaceProject: workspaceProject ?? (project.isRemote && workingProject?.isRemote == false ? project : nil), agent: agent)
         track(model, project: project)
         conversations[project.id, default: []].append(model)
         return model
@@ -295,8 +295,11 @@ struct BriefAttachment: Identifiable {
         let key = selectionKey(project)
         lastOpened[key] = chat.id
         guard chat.agent == "claude" || chat.hasStoredSession else { return }
-        let saved = SavedAgentSession(agent: chat.agent, id: chat.sessionID, modified: Date(), workspace: chat.project.path, name: chat.title, executionHost: chat.project.host)
-        if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: key) }
+        let saved = SavedAgentSession(agent: chat.agent, id: chat.sessionID, modified: Date(), workspace: chat.project.path, name: chat.title, executionHost: chat.project.host, targetHost: chat.workspaceProject.host, targetPath: chat.workspaceProject.path)
+        if let data = try? JSONEncoder().encode(saved) {
+            defaults.set(data, forKey: key)
+            defaults.set(data, forKey: "agent.session." + saved.executionKey)
+        }
     }
     func restore(for project: Project) -> BriefAgentModel? {
         let key = selectionKey(project)
@@ -310,15 +313,34 @@ struct BriefAttachment: Identifiable {
         return AgentProjectLocations(project: project)
     }
     func saveLocations(_ locations: AgentProjectLocations, for project: Project) {
-        if let data = try? JSONEncoder().encode(locations) { defaults.set(data, forKey: "agent.locations." + project.id.uuidString) }
+        if let data = try? JSONEncoder().encode(locations) {
+            defaults.set(data, forKey: "agent.locations." + project.id.uuidString)
+            objectWillChange.send()
+        }
+    }
+    func sshConnections(for project: Project) -> [ProjectSSHConnection] { locations(for: project).sshConnections(for: project) }
+    func addSSHConnection(_ connection: ProjectSSHConnection, for project: Project) {
+        var locations = locations(for: project)
+        if locations.addSSHConnection(connection, for: project) { saveLocations(locations, for: project) }
+    }
+    func removeSSHConnection(_ connection: ProjectSSHConnection, for project: Project) {
+        var locations = locations(for: project)
+        if locations.removeSSHConnection(connection, for: project) { saveLocations(locations, for: project) }
     }
     func discoveryProjects(for project: Project) -> [Project] {
-        let locations = locations(for: project)
         var result = [project]
-        for remote in [false, true] {
-            if let working = locations.workingProject(for: project, remote: remote), !result.contains(where: { $0.host == working.host }) { result.append(working) }
+        var local = project; local.host = ""
+        if project.isRemote { local.path = AgentProjectLocations.localConversationDirectory(project).path }
+        for working in [local] + sshConnections(for: project).map({ $0.project(in: project) }) {
+            if !result.contains(where: { $0.host == working.host }) { result.append(working) }
         }
         return result
+    }
+    func storedTarget(for saved: SavedAgentSession) -> SavedAgentSession {
+        guard saved.targetHost == nil, let data = defaults.data(forKey: "agent.session." + saved.executionKey),
+              let stored = try? JSONDecoder().decode(SavedAgentSession.self, from: data) else { return saved }
+        var updated = saved; updated.targetHost = stored.targetHost; updated.targetPath = stored.targetPath
+        return updated
     }
     func discover(_ project: Project) {
         let host = project.host
@@ -328,18 +350,19 @@ struct BriefAttachment: Identifiable {
             let result = await Task.detached { BriefConversationHistory.read(project) }.value
             loadingHosts.remove(host)
             switch result {
-            case .success(let found): savedChats[host] = found.map { item in var saved = item; saved.executionHost = host; return saved }
+            case .success(let found): savedChats[host] = found.map { item in var saved = item; saved.executionHost = host; return storedTarget(for: saved) }
             case .failure(let error): discoveryError = error.localizedDescription
             }
         }
     }
     func open(_ saved: SavedAgentSession, project: Project) -> BriefAgentModel {
+        let saved = storedTarget(for: saved)
         if let existing = chats(for: project).first(where: { $0.sessionID == saved.id && $0.agent == saved.agent && $0.project.host == (saved.executionHost ?? project.host) }) {
             if existing.historyLoadFailed && !existing.running { existing.reload() }
             return existing
         }
         let workingProject = saved.workingProject(in: project)
-        let model = BriefAgentModel(project: workingProject, workspaceProject: project.isRemote && !workingProject.isRemote ? project : nil, agent: saved.agent)
+        let model = BriefAgentModel(project: workingProject, workspaceProject: saved.targetProject(in: project), agent: saved.agent)
         track(model, project: project)
         conversations[project.id, default: []].append(model)
         model.useSession(saved)
@@ -1422,7 +1445,7 @@ struct BriefAgentPane: View {
                     self.selected = nil
                     for working in store.discoveryProjects(for: project) { store.discover(working) }
                 }, startNewChat: {
-                    let fresh = store.create(for: project, workingProject: selected.project, agent: selected.agent)
+                    let fresh = store.create(for: project, workingProject: selected.project, workspaceProject: selected.workspaceProject, agent: selected.agent)
                     fresh.chooseModel(selected.selectedModel)
                     fresh.instruction = ChatContextUsage.handoff(from: selected.sessionID, project: selected.project, draft: selected.instruction, agent: selected.agent)
                     fresh.attachments = selected.attachments
@@ -1438,11 +1461,9 @@ struct BriefAgentPane: View {
                 overview
             }
         }.sheet(isPresented: $showNewSession) {
-            NewAgentConversationPane(project: project, locations: store.locations(for: project), agent: newAgent) { agent, locations, remote in
-                guard let working = locations.workingProject(for: project, remote: remote) else { return }
-                store.saveLocations(locations, for: project)
+            NewAgentConversationPane(project: project, connections: store.sshConnections(for: project), agent: newAgent) { agent, execution, workspace in
                 newAgent = agent
-                selected = store.create(for: project, workingProject: working, agent: agent)
+                selected = store.create(for: project, workingProject: execution, workspaceProject: workspace, agent: agent)
             }
         }.task {
             for working in store.discoveryProjects(for: project) { store.discover(working) }

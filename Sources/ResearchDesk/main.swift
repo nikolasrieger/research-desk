@@ -774,7 +774,7 @@ enum Command {
         self.defaults = defaults
         if let data = defaults.data(forKey: "projectTabs"),
            let stored = try? JSONDecoder().decode([UUID: Int].self, from: data) {
-            projectTabs = stored.filter { (1...7).contains($0.value) }
+            projectTabs = stored.filter { (1...8).contains($0.value) }
         }
         ideasSelected = defaults.bool(forKey: "ideasSelected")
         statisticsSelected = defaults.bool(forKey: "statisticsSelected")
@@ -1316,9 +1316,10 @@ struct ProjectDetail: View {
                 tabButton("Browser", "globe", 7)
                 tabButton("Artifacts", "globe", 5)
                 tabButton("Overnight sessions", "moon.stars", 6)
+                tabButton("Settings", "slider.horizontal.3", 8)
                   }
                 }.scrollIndicators(.hidden)
-                  .onChange(of: tab) { _, value in proxy.scrollTo(value, anchor: .center) }
+                  .onChange(of: tab, initial: true) { _, value in proxy.scrollTo(value, anchor: .center) }
               }
                 if project.isRemote {
                     Button { showSSHLogin = true } label: { Label("SSH login", systemImage: "key") }
@@ -1337,6 +1338,7 @@ struct ProjectDetail: View {
                 case 5: ArtifactsPane(session: model.sessions[project.id], project: project).id(model.sessions[project.id].map(ObjectIdentifier.init))
                 case 6: OvernightSessionsPane(project: project)
                 case 7: WorkspaceBrowser(project: project)
+                case 8: ProjectSettingsPane(project: project)
                 default: notesPane
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
