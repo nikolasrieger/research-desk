@@ -730,7 +730,6 @@ enum Command {
     @Published var remoteHost = ""
     @Published var remotePath = ""
     @Published var sshHosts: [String] = []
-    @Published var showRemoteBrowser = false
     @Published var agentError = ""
     @Published var sessions: [UUID: AgentSession] = [:]
     @Published var terminals: [UUID: AgentSession] = [:]
@@ -1097,7 +1096,6 @@ enum Command {
     @State private var showSharedSkills = false
     @State private var showArchived = false
     @State private var movingWorkspace: Project?
-    @State private var showRemoteLogin = false
     @AppStorage("petVisible", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var petVisible = true
     @AppStorage("sidebarHidden", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var sidebarHidden = false
     var body: some Scene {
@@ -1281,37 +1279,7 @@ enum Command {
                 ProjectFolderPicker(host: "", initialPath: model.current.flatMap { $0.isRemote ? nil : $0.path } ?? FileManager.default.homeDirectoryForCurrentUser.path) { model.addLocalFolders($0) }
             }
             .sheet(isPresented: $model.showRemote) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Add SSH project").font(.title2.bold())
-                    if model.sshHosts.isEmpty {
-                        Text("No named hosts found in ~/.ssh/config.").foregroundStyle(.secondary)
-                    } else {
-                        Picker("SSH connection", selection: $model.remoteHost) {
-                            ForEach(model.sshHosts, id: \.self) { Text($0).tag($0) }
-                        }
-                    }
-                    HStack {
-                        TextField("Absolute project path", text: $model.remotePath)
-                        Button("Browse…") {
-                            model.showRemoteBrowser = true
-                        }.disabled(model.remoteHost.isEmpty)
-                    }
-                    HStack {
-                        Button("SSH login…", systemImage: "key") { showRemoteLogin = true }
-                            .disabled(model.remoteHost.isEmpty)
-                        Text("Use for password or verification-code prompts before browsing.")
-                            .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
-                    }
-                    HStack { Spacer(); Button("Cancel") { model.showRemote = false }; Button("Add") { model.addRemote() }.buttonStyle(DeskButtonStyle(prominent: true)).disabled(model.remoteHost.isEmpty || !model.remotePath.hasPrefix("/")) }
-                }.padding(24).frame(width: 520)
-                .sheet(isPresented: $model.showRemoteBrowser) {
-                    ProjectFolderPicker(host: model.remoteHost, initialPath: model.remotePath.isEmpty ? "~" : model.remotePath) { folders in
-                        if let folder = folders.first { model.remotePath = folder.path }
-                    }
-                }
-                .sheet(isPresented: $showRemoteLogin) {
-                    SSHLoginPane(host: model.remoteHost) { }
-                }
+                AddSSHWorkspacePane(model: model)
             }
         }
         .commands {
