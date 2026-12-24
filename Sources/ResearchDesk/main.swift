@@ -4,7 +4,7 @@ import Darwin
 import SwiftTerm
 
 enum DeskStyle {
-    // Neutral charcoal chrome, with restrained blue focus and selection accents.
+    // Neutral charcoal chrome. Action controls use graphite; data keeps its own accents.
     static let background = Color(white: 0.145)
     static let sidebar = Color(white: 0.125)
     static let surface = Color(white: 0.155)
@@ -12,6 +12,8 @@ enum DeskStyle {
     static let edge = Color.white.opacity(0.10)
     static let muted = Color(white: 0.58)
     static let accent = Color(white: 0.80)
+    static let controlText = Color(white: 0.90)
+    static let controlTint = Color(white: 0.72)
     static let highlight = Color(red: 0.18, green: 0.48, blue: 0.73)
     static let running = Color(red: 0.48, green: 0.67, blue: 0.48)
     static let terminalBackground = NSColor(white: 0.145, alpha: 1)
@@ -92,7 +94,7 @@ struct DeskEyebrow: View {
     }
 }
 
-/// Flat controls with a shared hit area and subtle hover feedback.
+/// Graphite controls: hierarchy comes from a subtle fill and light text.
 struct DeskButtonStyle: ButtonStyle {
     var prominent = false
     var compact = false
@@ -107,25 +109,28 @@ struct DeskButtonStyle: ButtonStyle {
         let compact: Bool
         @Environment(\.isEnabled) private var isEnabled
         @State private var hovered = false
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        private var activeHover: Bool { hovered && isEnabled }
 
         var body: some View {
             configuration.label
                 .font(DeskTypography.controlLabel)
-                .foregroundStyle(prominent ? DeskStyle.highlight : DeskStyle.accent.opacity(hovered ? 1 : 0.84))
+                .foregroundStyle(prominent ? DeskStyle.controlText : DeskStyle.accent.opacity(activeHover ? 1 : 0.84))
                 .padding(.horizontal, compact ? 7 : 11)
                 .frame(minHeight: compact ? 26 : 31)
                 .background {
                     RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
-                        .fill(prominent ? DeskStyle.highlight.opacity(configuration.isPressed ? 0.24 : 0.14) : Color.white.opacity(configuration.isPressed ? 0.10 : hovered ? 0.045 : 0))
+                        .fill(Color.white.opacity(prominent ? (configuration.isPressed ? 0.13 : activeHover ? 0.105 : 0.075) : (configuration.isPressed ? 0.07 : activeHover ? 0.035 : 0)))
                         .overlay {
                             RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
-                                .strokeBorder(DeskStyle.accent.opacity(prominent ? 0.25 : hovered ? 0.22 : 0.12), lineWidth: 0.5)
+                                .strokeBorder(Color.white.opacity(prominent ? (activeHover ? 0.21 : 0.15) : (activeHover ? 0.14 : 0.075)), lineWidth: 0.5)
                         }
                 }
                 .contentShape(RoundedRectangle(cornerRadius: DeskRadius.control))
                 .opacity(isEnabled ? 1 : 0.38)
                 .onHover { hovered = $0 }
-                .animation(.easeOut(duration: 0.12), value: hovered)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
         }
     }
 }
@@ -164,14 +169,14 @@ private struct DeskProjectRowStyle: ViewModifier {
         content.foregroundStyle(selected ? Color.white.opacity(0.94) : DeskStyle.accent)
             .background {
                 RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
-                    .fill(store.hasFreshReply(for: project) ? Color.blue.opacity(selected ? 0.24 : hovered ? 0.20 : 0.16) : selected ? DeskStyle.highlight.opacity(0.15) : Color.white.opacity(hovered ? 0.045 : 0))
+                    .fill(Color.white.opacity(selected ? 0.075 : hovered ? 0.045 : store.hasFreshReply(for: project) ? 0.035 : 0))
                     .overlay {
                         RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
                             .strokeBorder(Color.white.opacity(selected ? 0.095 : hovered ? 0.045 : 0), lineWidth: 0.5)
                     }
             }
             .overlay(alignment: .leading) {
-                if selected { Capsule().fill(DeskStyle.highlight.opacity(0.9)).frame(width: 2, height: 17).padding(.leading, 1) }
+                if selected { Capsule().fill(DeskStyle.controlTint.opacity(0.9)).frame(width: 2, height: 17).padding(.leading, 1) }
             }
             .onHover { hovered = $0 }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
@@ -195,7 +200,7 @@ struct DeskTab: View {
             .background(selected ? DeskStyle.background : hovered ? DeskStyle.raised.opacity(0.6) : .clear,
                         in: UnevenRoundedRectangle(topLeadingRadius: 7, topTrailingRadius: 7))
             .overlay(alignment: .top) {
-                if selected { Capsule().fill(DeskStyle.highlight).frame(height: 2).padding(.horizontal, 7) }
+                if selected { Capsule().fill(DeskStyle.controlTint).frame(height: 2).padding(.horizontal, 7) }
             }
             .overlay(alignment: .trailing) { Rectangle().fill(DeskStyle.edge).frame(width: 0.5).padding(.vertical, 10) }
             .contentShape(Rectangle())
@@ -1157,7 +1162,7 @@ enum Command {
                                 HStack(spacing: 11) {
                                     Image(systemName: project.isRemote ? "network" : "folder.fill")
                                         .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(model.selected == project.id && !model.ideasSelected && !model.statisticsSelected ? Color(red: 0.60, green: 0.79, blue: 0.97) : DeskStyle.muted)
+                                        .foregroundStyle(model.selected == project.id && !model.ideasSelected && !model.statisticsSelected ? DeskStyle.controlText : DeskStyle.muted)
                                         .frame(width: 28, height: 28)
                                         .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
                                     VStack(alignment: .leading, spacing: 3) {
@@ -1243,7 +1248,7 @@ enum Command {
             .buttonStyle(DeskButtonStyle())
             .frame(minWidth: 820, minHeight: 560)
             .preferredColorScheme(.dark)
-            .tint(DeskStyle.highlight)
+            .tint(DeskStyle.controlTint)
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 sidebarSizing.save()
                 statistics.finish()

@@ -197,10 +197,10 @@ struct SharedSkillsPane: View {
                                                 .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 8))
                                             Text(skill.name).font(DeskTypography.controlLabel).lineLimit(1)
                                             Spacer(minLength: 6)
-                                            if isSelected { Image(systemName: "checkmark.circle.fill").foregroundStyle(DeskStyle.highlight) }
+                                            if isSelected { Image(systemName: "checkmark.circle.fill").foregroundStyle(DeskStyle.controlTint) }
                                         }
                                         .padding(9).contentShape(Rectangle())
-                                        .background(isSelected ? DeskStyle.highlight.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+                                        .background(isSelected ? DeskStyle.controlTint.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: DeskRadius.control))
                                     }.buttonStyle(DeskSidebarRowStyle(selected: isSelected)).accessibilityAddTraits(isSelected ? .isSelected : [])
                                 }
                             }.padding(5)

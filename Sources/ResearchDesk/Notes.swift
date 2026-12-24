@@ -176,7 +176,7 @@ struct NotesPane: View {
                     Label("Comments (\(note.comments.filter { !$0.resolved }.count))", systemImage: "text.bubble")
                 }
                 .buttonStyle(DeskButtonStyle(compact: true))
-                .foregroundStyle(commentsVisible ? DeskStyle.highlight : DeskStyle.muted)
+                .foregroundStyle(commentsVisible ? DeskStyle.controlTint : DeskStyle.muted)
                 .help("Show or hide comments")
                 Button("Add image", systemImage: "photo.badge.plus") { chooseImage = true }
                     .labelStyle(.iconOnly).buttonStyle(DeskButtonStyle(compact: true))
@@ -266,7 +266,7 @@ struct NotesPane: View {
                 Button { sendFind(.next) } label: { Image(systemName: "chevron.down") }.help("Next match")
                     .disabled(count == 0)
                 Button { showReplace.toggle() } label: { Image(systemName: "arrow.left.arrow.right") }
-                    .foregroundStyle(showReplace ? DeskStyle.highlight : DeskStyle.muted).help("Show replace")
+                    .foregroundStyle(showReplace ? DeskStyle.controlTint : DeskStyle.muted).help("Show replace")
                 Button { showFind = false } label: { Image(systemName: "xmark") }.help("Close find")
             }
             if showReplace {

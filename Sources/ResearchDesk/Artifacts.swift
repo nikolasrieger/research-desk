@@ -169,7 +169,7 @@ struct ArtifactsPane: View {
                                         .lineLimit(1).truncationMode(.middle)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 9).padding(.vertical, 8)
-                                    .background(selectedPath == path ? DeskStyle.highlight.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+                                    .background(selectedPath == path ? DeskStyle.controlTint.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: DeskRadius.control))
                                     .contentShape(Rectangle())
                             }.buttonStyle(.plain).help(path)
                                 .contextMenu {

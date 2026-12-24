@@ -40,15 +40,15 @@ struct ArchivedWorkspacesPane: View {
                                     Spacer(minLength: 8)
                                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                         .font(.system(size: 16))
-                                        .foregroundStyle(selected ? DeskStyle.highlight : DeskStyle.muted.opacity(0.6))
+                                        .foregroundStyle(selected ? DeskStyle.controlTint : DeskStyle.muted.opacity(0.6))
                                 }
                                 .padding(.horizontal, 12).padding(.vertical, 10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(selected ? DeskStyle.highlight.opacity(0.12) : DeskStyle.surface,
+                                .background(selected ? DeskStyle.controlTint.opacity(0.12) : DeskStyle.surface,
                                             in: RoundedRectangle(cornerRadius: DeskRadius.card))
                                 .overlay {
                                     RoundedRectangle(cornerRadius: DeskRadius.card)
-                                        .strokeBorder(selected ? DeskStyle.highlight.opacity(0.4) : DeskStyle.edge, lineWidth: 0.5)
+                                        .strokeBorder(selected ? DeskStyle.controlTint.opacity(0.4) : DeskStyle.edge, lineWidth: 0.5)
                                 }
                                 .contentShape(RoundedRectangle(cornerRadius: DeskRadius.card))
                             }

@@ -57,7 +57,7 @@ struct ClaudeQuestionCard: View {
                         } label: {
                             HStack(alignment: .top, spacing: 7) {
                                 Image(systemName: selected ? (question.multiple ? "checkmark.square.fill" : "largecircle.fill.circle") : (question.multiple ? "square" : "circle"))
-                                    .foregroundStyle(selected ? DeskStyle.highlight : DeskStyle.muted)
+                                    .foregroundStyle(selected ? DeskStyle.controlTint : DeskStyle.muted)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(choice.label).font(DeskTypography.controlLabel)
                                     if !choice.detail.isEmpty {

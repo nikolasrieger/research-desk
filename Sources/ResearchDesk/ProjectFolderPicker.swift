@@ -24,9 +24,9 @@ struct ProjectFolderPicker: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Image(systemName: "folder.badge.plus")
-                    .font(.system(size: 19)).foregroundStyle(DeskStyle.highlight)
+                    .font(.system(size: 19)).foregroundStyle(DeskStyle.controlTint)
                     .frame(width: 38, height: 38)
-                    .background(DeskStyle.highlight.opacity(0.12), in: RoundedRectangle(cornerRadius: DeskRadius.card))
+                    .background(DeskStyle.controlTint.opacity(0.12), in: RoundedRectangle(cornerRadius: DeskRadius.card))
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Choose project folder").font(DeskTypography.detailTitle)
                     Text(local ? "This Mac" : host).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
@@ -57,7 +57,7 @@ struct ProjectFolderPicker: View {
                             browse(URL(fileURLWithPath: path).appendingPathComponent(folder.name).path)
                         } label: {
                             HStack(spacing: 11) {
-                                Image(systemName: "folder.fill").foregroundStyle(DeskStyle.highlight.opacity(0.8))
+                                Image(systemName: "folder.fill").foregroundStyle(DeskStyle.controlTint.opacity(0.8))
                                 Text(folder.name).lineLimit(1)
                                 Spacer()
                                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(DeskStyle.muted)

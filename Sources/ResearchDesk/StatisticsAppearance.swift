@@ -30,7 +30,7 @@ struct StatisticsMetricCard: View {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 7) {
                     Image(systemName: symbol).font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(selected ? DeskStyle.highlight : DeskStyle.muted)
+                        .foregroundStyle(selected ? DeskStyle.controlTint : DeskStyle.muted)
                     Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(selected ? DeskStyle.accent : DeskStyle.muted)
                     Spacer(minLength: 0)
                 }
@@ -47,13 +47,13 @@ struct StatisticsMetricCard: View {
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(LinearGradient(colors: selected
-                        ? [DeskStyle.highlight.opacity(0.13), DeskStyle.highlight.opacity(0.035)]
+                        ? [DeskStyle.controlTint.opacity(0.13), DeskStyle.controlTint.opacity(0.035)]
                         : [Color.white.opacity(hovered ? 0.04 : 0.022), Color.white.opacity(0.008)],
                         startPoint: .topLeading, endPoint: .bottomTrailing))
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(selected ? DeskStyle.highlight.opacity(0.38) : Color.white.opacity(hovered ? 0.10 : 0.045), lineWidth: 0.5)
+                    .strokeBorder(selected ? DeskStyle.controlTint.opacity(0.38) : Color.white.opacity(hovered ? 0.10 : 0.045), lineWidth: 0.5)
             }
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain)

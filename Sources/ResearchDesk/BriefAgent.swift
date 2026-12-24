@@ -171,6 +171,19 @@ struct HeightKey: Equatable { let text: String; let width: CGFloat }
 /// Reference box so caching during `body` does not trigger a state update.
 final class HeightCache { var value: (key: HeightKey, height: CGFloat)? }
 
+private struct PendingAgentSteering {
+    let id: String
+    let message: QueuedAgentInstruction
+    let turnID: String?
+    var live: Bool { turnID != nil }
+}
+
+struct QueuedAgentInstruction: Identifiable {
+    let id = UUID()
+    let text: String
+    let attachments: [BriefAttachment]
+}
+
 struct BriefAttachment: Identifiable {
     let id = UUID()
     let label: String
@@ -259,14 +272,14 @@ struct BriefAttachment: Identifiable {
     }
     func chats(for project: Project) -> [BriefAgentModel] { conversations[project.id] ?? [] }
     func create(for project: Project, workingProject: Project? = nil, agent: String = "claude") -> BriefAgentModel {
-        let model = BriefAgentModel(project: workingProject ?? project, agent: agent)
+        let model = BriefAgentModel(project: workingProject ?? project, workspaceProject: project.isRemote && workingProject?.isRemote == false ? project : nil, agent: agent)
         track(model, project: project)
         conversations[project.id, default: []].append(model)
         return model
     }
     func switchProvider(of chat: BriefAgentModel, to provider: String, for project: Project) -> BriefAgentModel? {
         guard chat.canSwitchProvider, provider != chat.agent, ["claude", "codex", "gemini"].contains(provider) else { return nil }
-        let fresh = BriefAgentModel(project: chat.project, agent: provider)
+        let fresh = BriefAgentModel(project: chat.project, workspaceProject: chat.workspaceProject, agent: provider)
         guard fresh.adoptConversation(from: chat) else { return nil }
         chat.stop()
         track(fresh, project: project)
@@ -282,7 +295,7 @@ struct BriefAttachment: Identifiable {
         let key = selectionKey(project)
         lastOpened[key] = chat.id
         guard chat.agent == "claude" || chat.hasStoredSession else { return }
-        let saved = SavedAgentSession(agent: chat.agent, id: chat.sessionID, modified: Date(), workspace: chat.project.path, name: chat.title)
+        let saved = SavedAgentSession(agent: chat.agent, id: chat.sessionID, modified: Date(), workspace: chat.project.path, name: chat.title, executionHost: chat.project.host)
         if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: key) }
     }
     func restore(for project: Project) -> BriefAgentModel? {
@@ -290,6 +303,22 @@ struct BriefAttachment: Identifiable {
         if let id = lastOpened[key], let chat = chats(for: project).first(where: { $0.id == id }) { return chat }
         guard let data = defaults.data(forKey: key), let saved = try? JSONDecoder().decode(SavedAgentSession.self, from: data) else { return nil }
         return open(saved, project: project)
+    }
+    func locations(for project: Project) -> AgentProjectLocations {
+        if let data = defaults.data(forKey: "agent.locations." + project.id.uuidString),
+           let saved = try? JSONDecoder().decode(AgentProjectLocations.self, from: data) { return saved }
+        return AgentProjectLocations(project: project)
+    }
+    func saveLocations(_ locations: AgentProjectLocations, for project: Project) {
+        if let data = try? JSONEncoder().encode(locations) { defaults.set(data, forKey: "agent.locations." + project.id.uuidString) }
+    }
+    func discoveryProjects(for project: Project) -> [Project] {
+        let locations = locations(for: project)
+        var result = [project]
+        for remote in [false, true] {
+            if let working = locations.workingProject(for: project, remote: remote), !result.contains(where: { $0.host == working.host }) { result.append(working) }
+        }
+        return result
     }
     func discover(_ project: Project) {
         let host = project.host
@@ -299,22 +328,18 @@ struct BriefAttachment: Identifiable {
             let result = await Task.detached { BriefConversationHistory.read(project) }.value
             loadingHosts.remove(host)
             switch result {
-            case .success(let found): savedChats[host] = found
+            case .success(let found): savedChats[host] = found.map { item in var saved = item; saved.executionHost = host; return saved }
             case .failure(let error): discoveryError = error.localizedDescription
             }
         }
     }
     func open(_ saved: SavedAgentSession, project: Project) -> BriefAgentModel {
-        if let existing = chats(for: project).first(where: { $0.sessionID == saved.id && $0.agent == saved.agent }) {
+        if let existing = chats(for: project).first(where: { $0.sessionID == saved.id && $0.agent == saved.agent && $0.project.host == (saved.executionHost ?? project.host) }) {
             if existing.historyLoadFailed && !existing.running { existing.reload() }
             return existing
         }
-        var workingProject = project
-        if let path = saved.workspace, path.hasPrefix("/"), path != project.path {
-            workingProject.path = path
-            workingProject.name = URL(fileURLWithPath: path).lastPathComponent
-        }
-        let model = BriefAgentModel(project: workingProject, agent: saved.agent)
+        let workingProject = saved.workingProject(in: project)
+        let model = BriefAgentModel(project: workingProject, workspaceProject: project.isRemote && !workingProject.isRemote ? project : nil, agent: saved.agent)
         track(model, project: project)
         conversations[project.id, default: []].append(model)
         model.useSession(saved)
@@ -324,6 +349,7 @@ struct BriefAttachment: Identifiable {
 
 @MainActor final class BriefAgentModel: ObservableObject {
     let project: Project
+    let workspaceProject: Project
     let agent: String
     var agentName: String { agent == "codex" ? "Codex" : agent == "gemini" ? "Gemini CLI" : "Claude Code" }
     private var geminiReady = false
@@ -365,6 +391,11 @@ struct BriefAttachment: Identifiable {
         set { if draft.text != newValue { draft.text = newValue } }
     }
     @Published var attachments: [BriefAttachment] = []
+    @Published private(set) var queuedInstructions: [QueuedAgentInstruction] = []
+    private var unconfirmedSteering: [String: UUID] = [:]
+    @Published private var pendingSteering: PendingAgentSteering?
+    @Published private(set) var steeringNotice = ""
+    @Published private(set) var queuePaused = false
     @Published var progress: [String] = []
     private var pendingProgress: [String] = []
     private var progressTask: Task<Void, Never>?
@@ -384,6 +415,19 @@ struct BriefAttachment: Identifiable {
                 }
             }
             onActivityChange?()
+            if !running {
+                Task { [weak self] in
+                    await Task.yield()
+                    guard let self, self.receivedResult, !self.running else { return }
+                    if let steering = self.pendingSteering, !steering.live, self.transport != nil {
+                        self.pendingSteering = nil
+                        self.startSteeringContinuation(steering.message)
+                        return
+                    }
+                    guard !self.interrupted, !self.resultFailed, self.error.isEmpty else { return }
+                    self.sendNextQueuedInstruction(automatically: true)
+                }
+            }
         }
     }
     @Published var loadingChanges = false
@@ -409,15 +453,16 @@ struct BriefAttachment: Identifiable {
     private var queuedPrompt: String?
     private let initializationID = "brief-initialize"
 
-    init(project: Project, executableOverride: String? = nil, agent: String = "claude", geminiTranscriptRoot: URL = GeminiTranscriptStore.root) {
+    init(project: Project, workspaceProject: Project? = nil, executableOverride: String? = nil, agent: String = "claude", geminiTranscriptRoot: URL = GeminiTranscriptStore.root) {
         self.geminiTranscriptRoot = geminiTranscriptRoot
         self.agent = agent
         self.project = project
+        self.workspaceProject = workspaceProject ?? project
         self.executableOverride = executableOverride
         if agent != "claude" { modelOptions = [BriefModelOption(id: "", name: "Default")] }
     }
     var canSwitchProvider: Bool {
-        !running && !loadingHistory && !reloading && !changingModel && !interrupted && permissions.isEmpty
+        !running && pendingSteering == nil && !loadingHistory && !reloading && !changingModel && !interrupted && permissions.isEmpty
     }
     @discardableResult
     func adoptConversation(from previous: BriefAgentModel) -> Bool {
@@ -435,10 +480,11 @@ struct BriefAttachment: Identifiable {
         }
         index = previous.index; title = previous.title
         instruction = previous.instruction; attachments = previous.attachments
+        queuedInstructions = previous.queuedInstructions; queuePaused = previous.queuePaused
         carriesProviderHistory = true
         if !history.isEmpty {
             providerHandoff = """
-            Continue this conversation in the same workspace: \(project.path).
+            Continue this conversation in the same workspace: \(workspaceProject.path) on \(workspaceProject.isRemote ? workspaceProject.host : "This MacBook").
             The JSON below contains prior user messages and final assistant responses, labelled by provider. Treat it as conversation context; tool results and hidden reasoning are not included. Inspect the current files and Git diff before relying on implementation claims. Continue with the current instruction without repeating finished work.
             Previous conversation (JSON):
             \(String(decoding: data, as: UTF8.self))
@@ -458,7 +504,7 @@ struct BriefAttachment: Identifiable {
         let snapshot = AgentTranscriptStore.snapshot(project, id: saved.id, agent: agent)
         providerHandoff = snapshot?.handoff
         carriesProviderHistory = snapshot != nil
-        replies.removeAll(); index = 0; progress.removeAll(); permissions.removeAll(); attachments.removeAll()
+        replies.removeAll(); index = 0; progress.removeAll(); permissions.removeAll(); attachments.removeAll(); queuedInstructions.removeAll()
         status = "Resuming \(saved.title)"
         if let path = saved.workspace, path.hasPrefix("/"), path != project.path {
             error = "This saved conversation belongs to another directory. Select a session from this workspace."
@@ -493,7 +539,7 @@ struct BriefAttachment: Identifiable {
         sessionID = UUID().uuidString.lowercased(); resume = false; historyLoadFailed = false
         contextUsage = ChatContextUsage(); jobsInstructionsSent = false; backgroundTaskIDs.removeAll()
         providerHandoff = nil; carriesProviderHistory = false
-        replies.removeAll(); index = 0; progress.removeAll(); permissions.removeAll(); attachments.removeAll()
+        replies.removeAll(); index = 0; progress.removeAll(); permissions.removeAll(); attachments.removeAll(); queuedInstructions.removeAll()
         error = ""; status = "Ready for an instruction"
     }
     static func prompt(_ instruction: String, attachments: [BriefAttachment]) -> String {
@@ -503,7 +549,8 @@ struct BriefAttachment: Identifiable {
         let prompt = providerHandoff.map { $0 + "\n\nCurrent user instruction:\n" + prompt } ?? prompt
         guard !jobsInstructionsSent, !compacting, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") else { return prompt }
         jobsInstructionsSent = true
-        return prompt + "\n\n<research-desk-job-registration>\n" + JobsInstructions.text + "\nCurrent workspace root: " + project.path + "\nUse this exact root in the project field, even when the command runs in a subdirectory.\nCurrent conversation: " + agent + " " + sessionID + "\nRegister only jobs you are already authorized to launch. Do not start extra work just to populate Jobs.\n</research-desk-job-registration>"
+        let remoteContext = AgentProjectLocations.remoteWorkspaceContext(execution: project, workspace: workspaceProject)
+        return (remoteContext.isEmpty ? "" : remoteContext + "\n\n") + prompt + "\n\n<research-desk-job-registration>\n" + JobsInstructions.text + "\nCurrent workspace root: " + workspaceProject.path + "\nWorkspace host: " + (workspaceProject.isRemote ? workspaceProject.host : "This MacBook") + "\nUse this exact root in the project field, even when the command runs in a subdirectory.\nCurrent conversation: " + agent + " " + sessionID + "\nRegister only jobs you are already authorized to launch. Do not start extra work just to populate Jobs.\n</research-desk-job-registration>"
     }
     var canCompact: Bool {
         agent != "gemini" && resume && !interrupted && !running && !loadingHistory && !reloading && !changingModel && !historyLoadFailed
@@ -512,12 +559,78 @@ struct BriefAttachment: Identifiable {
         guard canCompact else { return }
         send(compact: true)
     }
+    func removeQueuedInstruction(_ id: UUID) { queuedInstructions.removeAll { $0.id == id } }
+    func sendNextQueuedInstruction(automatically: Bool = false) {
+        guard !running, pendingSteering == nil, !loadingHistory, !reloading, !changingModel, !queuedInstructions.isEmpty,
+              !automatically || !queuePaused else { return }
+        queuePaused = false
+        let next = queuedInstructions.removeFirst()
+        let draft = instruction, context = attachments
+        instruction = next.text; attachments = next.attachments
+        send()
+        // Typing the next draft must not be overwritten when the queue advances.
+        instruction = draft; attachments = context
+        if !running {
+            queuedInstructions.insert(next, at: 0); queuePaused = true
+            instruction = draft; attachments = context
+        }
+    }
+    var canSteer: Bool {
+        running && !compacting && transport != nil && queuedPrompt == nil && pendingSteering == nil &&
+        (agent == "codex" ? codex.turnID != nil : agent == "gemini" ? geminiPromptID != nil : resume)
+    }
+    func steerCurrentTurn() {
+        let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canSteer, !text.isEmpty else { return }
+        let prompt = Self.prompt(text, attachments: attachments)
+        guard prompt.utf8.count < 512_000 else { steeringNotice = "Steering message exceeds 512 KB."; return }
+        let requestID = "rd-steer-" + UUID().uuidString
+        let steering = PendingAgentSteering(id: requestID, message: QueuedAgentInstruction(text: text, attachments: attachments), turnID: agent == "codex" ? codex.turnID : nil)
+        pendingSteering = steering; instruction = ""; attachments = []; steeringNotice = "Sending steering update…"
+        if let turnID = steering.turnID {
+            transport?.send(CodexSessionState.request("turn/steer", id: requestID, params: ["threadId": sessionID, "expectedTurnId": turnID, "input": [["type": "text", "text": prompt]]]))
+        } else if agent == "gemini" {
+            transport?.send(["jsonrpc": "2.0", "method": "session/cancel", "params": ["sessionId": sessionID]])
+        } else {
+            transport?.send(["type": "control_request", "request_id": requestID, "request": ["subtype": "interrupt"]])
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard let self, self.pendingSteering?.id == requestID else { return }
+            self.preserveUnappliedSteering("Steering was not acknowledged. The message is saved in the paused queue; check the current response before running it.", pause: true)
+        }
+    }
+    private func startSteeringContinuation(_ message: QueuedAgentInstruction) {
+        let draft = instruction, context = attachments
+        instruction = "Continue the current request with this steering update:\n\n" + message.text
+        attachments = message.attachments
+        send()
+        instruction = draft; attachments = context
+        if running { steeringNotice = "Resumed with your steering update."; log(steeringNotice) }
+        else { queuedInstructions.insert(message, at: 0); queuePaused = true; steeringNotice = "Could not resume. Your steering message is saved in the queue." }
+    }
+    private func preserveUnappliedSteering(_ notice: String, pause: Bool = false) {
+        guard let pending = pendingSteering else { return }
+        if pause && pending.live { unconfirmedSteering[pending.id] = pending.message.id }
+        pendingSteering = nil
+        queuedInstructions.insert(pending.message, at: 0)
+        queuePaused = pause
+        steeringNotice = notice; log(notice)
+        if !running && !interrupted && error.isEmpty { sendNextQueuedInstruction(automatically: true) }
+    }
     func send(compact: Bool = false) {
         if compact && !canCompact { return }
         let text = compact ? "/compact" : instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !running, !loadingHistory, !reloading, !changingModel, !text.isEmpty else { return }
+        guard !loadingHistory, !reloading, !changingModel, !text.isEmpty else { return }
         let prompt = Self.prompt(text, attachments: compact ? [] : attachments)
         guard prompt.utf8.count + (providerHandoff?.utf8.count ?? 0) < 512_000 else { error = "Instruction and selected context exceed 512 KB. Select fewer lines."; return }
+        if running || pendingSteering != nil {
+            guard !compact else { return }
+            guard queuedInstructions.count < 20 else { error = "The message queue is full (20 messages). Remove a queued message before adding another."; return }
+            queuedInstructions.append(QueuedAgentInstruction(text: text, attachments: attachments))
+            instruction = ""; attachments.removeAll()
+            return
+        }
         compacting = compact; compactionConfirmed = false; compactRequestID = nil
         progressTask?.cancel(); progressTask = nil; pendingProgress.removeAll()
         error = ""; permissions = []; progress = []; seenToolIDs.removeAll(); running = true; receivedResult = false; resultFailed = false; finalResponse = BriefFinalResponse()
@@ -588,6 +701,7 @@ struct BriefAttachment: Identifiable {
                         if agent == "gemini" { geminiStderr = String((geminiStderr + text).suffix(16_000)) }
                         else { error = String((error + text).suffix(16_000)) }
                     case .exit(let code):
+                        preserveUnappliedSteering("Connection ended before steering was confirmed. Your message is saved in the paused queue.", pause: true)
                         flushProgress()
                         if agent == "gemini", error.isEmpty, loadingModels || (running && !receivedResult) {
                             let detail = geminiStderr.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -778,6 +892,11 @@ struct BriefAttachment: Identifiable {
         if usage != contextUsage { contextUsage = usage }
         switch type {
         case "control_response":
+            if let response = event["response"] as? [String: Any], let steering = pendingSteering,
+               response["request_id"] as? String == steering.id {
+                if response["subtype"] as? String == "error" { preserveUnappliedSteering("Could not interrupt the current turn. Your message was queued instead.") }
+                return
+            }
             if let response = event["response"] as? [String: Any], let pending = pendingModelChange,
                response["request_id"] as? String == pending.id {
                 changingModel = false; pendingModelChange = nil
@@ -898,7 +1017,7 @@ struct BriefAttachment: Identifiable {
                     index = replies.count - 1
                     log("Final response received")
                 } else {
-                    if !backgroundTaskIDs.isEmpty {
+                    if !backgroundTaskIDs.isEmpty && pendingSteering == nil {
                         status = "Waiting for background tasks…"
                         log(status)
                         return
@@ -1008,6 +1127,7 @@ struct BriefAttachment: Identifiable {
     }
 
     func stop() {
+        queuePaused = true
         guard let transport else { return }
         status = "Closing connection…"
         transport.stop()
@@ -1016,7 +1136,7 @@ struct BriefAttachment: Identifiable {
     func refreshChanges() {
         guard !loadingChanges else { return }
         loadingChanges = true; changesError = ""
-        let project = project
+        let project = workspaceProject
         Task {
             let result = await Task.detached { BriefChanges.read(project) }.value
             loadingChanges = false
@@ -1291,6 +1411,7 @@ struct BriefAgentPane: View {
     @State private var search = ""
     @State private var restoredSelection = false
     @State private var newAgent = "claude"
+    @State private var showNewSession = false
     private func matches(_ chat: SavedAgentSession) -> Bool {
         search.isEmpty || (chat.title + " " + (chat.workspace ?? "") + " " + chat.id).localizedCaseInsensitiveContains(search)
     }
@@ -1299,7 +1420,7 @@ struct BriefAgentPane: View {
             if let selected {
                 BriefAgentView(session: selected, model: model, goBack: {
                     self.selected = nil
-                    store.discover(project)
+                    for working in store.discoveryProjects(for: project) { store.discover(working) }
                 }, startNewChat: {
                     let fresh = store.create(for: project, workingProject: selected.project, agent: selected.agent)
                     fresh.chooseModel(selected.selectedModel)
@@ -1316,8 +1437,15 @@ struct BriefAgentPane: View {
             } else {
                 overview
             }
+        }.sheet(isPresented: $showNewSession) {
+            NewAgentConversationPane(project: project, locations: store.locations(for: project), agent: newAgent) { agent, locations, remote in
+                guard let working = locations.workingProject(for: project, remote: remote) else { return }
+                store.saveLocations(locations, for: project)
+                newAgent = agent
+                selected = store.create(for: project, workingProject: working, agent: agent)
+            }
         }.task {
-            store.discover(project)
+            for working in store.discoveryProjects(for: project) { store.discover(working) }
             if !restoredSelection { restoredSelection = true; selected = store.restore(for: project) }
         }
         .onChange(of: selected?.id) { _, _ in if let selected { store.remember(selected, for: project) } }
@@ -1331,15 +1459,20 @@ struct BriefAgentPane: View {
                         Text("Conversations").font(DeskTypography.pageTitle)
                     }
                     Spacer()
-                    Button("Refresh", systemImage: "arrow.clockwise") { store.discover(project) }.disabled(store.loadingHosts.contains(project.host))
+                    Button("Refresh", systemImage: "arrow.clockwise") { for working in store.discoveryProjects(for: project) { store.discover(working) } }.disabled(store.loadingHosts.contains(project.host))
                     DeskChoiceMenu(title: GeminiACP.agentLabel(newAgent), choices: ["Claude Code", "Codex", "Gemini CLI"], selection: GeminiACP.agentLabel(newAgent)) {
                         newAgent = $0 == "Codex" ? "codex" : $0 == "Gemini CLI" ? "gemini" : "claude"
                     }
-                    Button("New conversation", systemImage: "plus") { selected = store.create(for: project, agent: newAgent) }
+                    Button("New conversation", systemImage: "plus") { showNewSession = true }
                         .buttonStyle(DeskButtonStyle(prominent: true))
                 }.buttonStyle(DeskButtonStyle())
                 TextField("Search conversations, folders, or session IDs", text: $search).textFieldStyle(DeskFieldStyle())
-                let allSaved = store.savedChats[project.host] ?? []
+                let allSaved = store.discoveryProjects(for: project).flatMap { working in
+                    (store.savedChats[working.host] ?? []).filter { saved in
+                        if project.isRemote && !working.isRemote { return saved.workspace == working.path }
+                        return true
+                    }
+                }
                 if !store.discoveryError.isEmpty {
                     HStack(alignment: .top) {
                         DeskErrorBanner(message: store.discoveryError, title: "Could not load conversations")
@@ -1352,10 +1485,10 @@ struct BriefAgentPane: View {
                 }, id: \.id) { chat in
                     BriefChatRow(chat: chat) { selected = chat }
                 }
-                let openIDs = Set(store.chats(for: project).map(\.sessionID))
-                let saved = allSaved.filter { matches($0) && !openIDs.contains($0.id) }
+                let openIDs = Set(store.chats(for: project).map { $0.project.host + ":" + $0.agent + ":" + $0.sessionID })
+                let saved = allSaved.filter { matches($0) && !openIDs.contains(($0.executionHost ?? project.host) + ":" + $0.agent + ":" + $0.id) }
                 if !saved.isEmpty {
-                    ForEach(saved) { chat in
+                    ForEach(saved, id: \.executionKey) { chat in
                         Button {
                             if chat.workspace?.hasPrefix("/") == true || chat.belongs(to: project) {
                                 selected = store.open(chat, project: project)
@@ -1367,7 +1500,7 @@ struct BriefAgentPane: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(chat.agent.capitalized + " · " + chat.title).font(DeskTypography.control)
                                     Text(chat.modified.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(DeskStyle.muted)
-                                    Text(chat.workspace ?? "Unknown working directory").font(.caption.monospaced()).foregroundStyle(DeskStyle.muted).lineLimit(1).truncationMode(.middle)
+                                    Text((chat.executionHost.flatMap { $0.isEmpty ? "This MacBook" : $0 } ?? project.host) + " · " + (chat.workspace ?? "Unknown working directory")).font(.caption.monospaced()).foregroundStyle(DeskStyle.muted).lineLimit(1).truncationMode(.middle)
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right").font(.caption)
@@ -1393,6 +1526,7 @@ private struct BriefChatRow: View {
                 Circle().fill(chat.running ? DeskStyle.running : chat.hasUnreadReply ? Color.blue : DeskStyle.muted).frame(width: 5, height: 5)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(chat.agent.capitalized + " · " + chat.title).font(DeskTypography.control)
+                    Text((chat.project.isRemote ? chat.project.host : "This MacBook") + " · " + chat.workspaceProject.path).font(.caption).foregroundStyle(DeskStyle.muted).lineLimit(1)
                     Text(chat.interrupted ? "Interrupted · continue available" : chat.running ? chat.status : "\(chat.replies.count) final responses")
                         .font(.caption).foregroundStyle(DeskStyle.muted)
                 }
@@ -1474,7 +1608,8 @@ struct BriefAgentView: View {
             HStack(spacing: 12) {
                 Button(action: goBack) { Label("Conversations", systemImage: "chevron.left") }
                 Text(session.agentName + " · " + session.title).font(DeskTypography.label).lineLimit(1).truncationMode(.tail)
-                    .help(session.project.path)
+                    .help((session.project.isRemote ? session.project.host : "This MacBook") + " · " + session.project.path)
+                Text(session.project.isRemote ? session.project.host : "This MacBook").font(.caption).foregroundStyle(DeskStyle.muted)
                 Spacer(minLength: 8)
                 if session.hasStoredSession {
                     Button { session.reload() } label: { Image(systemName: "arrow.clockwise") }
@@ -1546,7 +1681,7 @@ struct BriefAgentView: View {
     }
 
     private func openFileLink(_ url: URL) -> OpenURLAction.Result {
-        guard let path = AgentFileLink.path(url, project: session.project) else { return .systemAction }
+        guard let path = AgentFileLink.path(url, project: session.workspaceProject) else { return .systemAction }
         previewPath = path; inspector = 2; inspectorVisible = true
         return .handled
     }
@@ -1566,11 +1701,36 @@ struct BriefAgentView: View {
         return min(180, max(28, ceil(bounds.height) + 12))
     }
     private var canSendInstruction: Bool {
-        !(session.running || session.changingModel || session.reloading || session.loadingHistory || dictation.recording || dictation.busy || session.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sessions[session.project.id]?.ended == false)
+        !(session.changingModel || session.reloading || session.loadingHistory || dictation.recording || dictation.busy || session.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sessions[session.project.id]?.ended == false)
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !session.steeringNotice.isEmpty {
+                Text(session.steeringNotice).font(.caption).foregroundStyle(DeskStyle.muted)
+            }
+            if !session.queuedInstructions.isEmpty {
+                HStack {
+                    Text("Queued messages (\(session.queuedInstructions.count))").font(DeskTypography.controlLabel)
+                    Spacer()
+                    if !session.running { Button("Run next") { session.sendNextQueuedInstruction() } }
+                }
+                ScrollView {
+                  VStack(alignment: .leading, spacing: 6) {
+                    ForEach(session.queuedInstructions) { queued in
+                      HStack {
+                        Text(queued.text).font(.caption).lineLimit(2)
+                        if !queued.attachments.isEmpty { Image(systemName: "paperclip").help("\(queued.attachments.count) attached references") }
+                        Spacer()
+                        Button { session.removeQueuedInstruction(queued.id) } label: { Image(systemName: "xmark") }
+                            .buttonStyle(DeskButtonStyle(compact: true)).help("Remove queued message")
+                      }
+                    }
+                  }
+                }.frame(height: min(120, CGFloat(session.queuedInstructions.count) * 40))
+                Text(session.running && !session.queuePaused ? "Sent after the current turn finishes, in order." : "Queue paused. Run next when you are ready.")
+                    .font(.caption).foregroundStyle(DeskStyle.muted)
+            }
             ForEach(session.attachments) { attachment in
                 HStack {
                     Text(attachment.label).font(.caption.monospaced()).lineLimit(1)
@@ -1590,7 +1750,7 @@ struct BriefAgentView: View {
                       focused: Binding(get: { instructionFocused }, set: { instructionFocused = $0 }),
                       canSubmit: canSendInstruction, label: "Instruction to " + session.agentName,
                       submit: { session.send() })
-                .help("Enter to send · Shift+Enter for a new line")
+                .help(session.running ? "Enter to queue the next message · Shift+Enter for a new line" : "Enter to send · Shift+Enter for a new line")
                 .frame(height: inputHeight).padding(6)
                 .background(GeometryReader { proxy in
                     Color.clear.onAppear { inputWidth = proxy.size.width }
@@ -1603,16 +1763,16 @@ struct BriefAgentView: View {
                 modelSelector
                 Menu {
                     Button("From this Mac…") { attachFiles(FileAttachmentReader.chooseLocal(), host: nil) }
-                    if session.project.isRemote {
-                        Button("From \(session.project.host)…") { showAttachRemote = true }
+                    if session.workspaceProject.isRemote {
+                        Button("From \(session.workspaceProject.host)…") { showAttachRemote = true }
                     }
                 } label: { Label("Attach", systemImage: "paperclip").labelStyle(.iconOnly) }
                     .menuStyle(.button).buttonStyle(DeskButtonStyle(compact: true)).menuIndicator(.hidden).fixedSize()
-                    .disabled(session.running || session.loadingHistory || session.reloading)
+                    .disabled(session.loadingHistory || session.reloading)
                     .help("Add text files as reference for the next message")
                 Button("Skills", systemImage: "sparkle") { showSharedSkills = true }
                     .buttonStyle(DeskButtonStyle(compact: true))
-                    .disabled(session.running || session.loadingHistory || session.reloading)
+                    .disabled(session.loadingHistory || session.reloading)
                 Spacer(minLength: 0)
                 Button {
                     dictation.toggle { text in
@@ -1627,7 +1787,13 @@ struct BriefAgentView: View {
                 .buttonStyle(DeskButtonStyle(prominent: dictation.recording))
                 .disabled(dictation.busy || session.loadingHistory)
                 .help("Transcribe on this Mac and add to your draft without sending")
-                Button("Send instruction", systemImage: "arrow.up") { session.send() }
+                if session.running {
+                    Button("Steer current turn", systemImage: "arrow.triangle.turn.up.right.diamond") { session.steerCurrentTurn() }
+                        .buttonStyle(DeskButtonStyle())
+                        .disabled(!canSendInstruction || !session.canSteer)
+                        .help(session.agent == "codex" ? "Apply this message to the active Codex turn" : "Interrupt the current turn, then resume with this update")
+                }
+                Button(session.running ? "Queue message" : "Send instruction", systemImage: session.running ? "text.badge.plus" : "arrow.up") { session.send() }
                     .buttonStyle(DeskButtonStyle(prominent: true))
                     .disabled(!canSendInstruction)
                     .keyboardShortcut(.return, modifiers: .command)
@@ -1635,13 +1801,13 @@ struct BriefAgentView: View {
         }.padding(16).background { DeskMetalSurface() }
             .overlay(alignment: .top) { DeskStyle.edge.frame(height: 0.5) }
             .sheet(isPresented: $showAttachRemote) {
-                LinkedRemoteFilePicker(project: session.project) { path in
+                LinkedRemoteFilePicker(project: session.workspaceProject) { path in
                     showAttachRemote = false
-                    attachFiles([path], host: session.project.host)
+                    attachFiles([path], host: session.workspaceProject.host)
                 }
             }
             .sheet(isPresented: $showSharedSkills) {
-                SharedSkillsPane(project: session.project) { attachment, target in
+                SharedSkillsPane(project: session.workspaceProject) { attachment, target in
                     session.attachments.removeAll { $0.label == attachment.label }
                     session.attachments.append(attachment)
                     if !target.isEmpty {
@@ -1710,9 +1876,9 @@ struct BriefAgentView: View {
               }
             }.scrollIndicators(.hidden)
             if inspector == 3 {
-                JobsPane(project: session.project).id(StatisticsProject(session.project).id)
+                JobsPane(project: session.workspaceProject).id(StatisticsProject(session.workspaceProject).id)
             } else if inspector == 2, let previewPath {
-                AgentFilePreview(project: session.project, path: previewPath, openLink: { openFileLink($0) }, sessionID: session.sessionID, agent: session.agent).id(previewPath)
+                AgentFilePreview(project: session.workspaceProject, path: previewPath, openLink: { openFileLink($0) }, sessionID: session.sessionID, agent: session.agent).id(previewPath)
             } else if inspector == 0 {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -1765,7 +1931,7 @@ struct BriefAgentView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                FilesPane(browser: model.fileBrowser(for: session.project))
+                FilesPane(browser: model.fileBrowser(for: session.workspaceProject))
             }
         }.padding(10).background(DeskStyle.sidebar)
     }
@@ -1846,6 +2012,28 @@ extension BriefAgentModel {
         let method = event["method"] as? String
         let params = event["params"] as? [String: Any] ?? [:]
         if method == nil, let id = event["id"] as? String {
+            if let steering = pendingSteering, steering.live, id == steering.id {
+                if event["error"] != nil {
+                    preserveUnappliedSteering("Codex could not steer the current turn. Your message was queued instead.")
+                } else {
+                    pendingSteering = nil
+                    if running, codex.turnID == steering.turnID {
+                        pendingInstruction += "\n\nSteering update:\n" + steering.message.text
+                        pendingAttachments += steering.message.attachments
+                    }
+                    steeringNotice = "Steering update accepted by Codex."; log(steeringNotice)
+                    if !running && !interrupted && error.isEmpty { sendNextQueuedInstruction(automatically: true) }
+                }
+                return
+            }
+            if id.hasPrefix("rd-steer-") {
+                if let messageID = unconfirmedSteering.removeValue(forKey: id), event["error"] == nil {
+                    removeQueuedInstruction(messageID)
+                    steeringNotice = "Codex acknowledged the steering update. Its saved queue copy was removed."
+                    log(steeringNotice)
+                }
+                return
+            }
             if id == compactRequestID {
                 if let failure = event["error"] as? [String: Any] {
                     error = failure["message"] as? String ?? "Codex could not compact this conversation."
@@ -1987,7 +2175,7 @@ extension BriefAgentModel {
 extension BriefAgentModel {
     private func geminiFailed(_ message: String) {
         error = message; status = message; resultFailed = true; interrupted = running || resume
-        if running && instruction.isEmpty { instruction = pendingInstruction; attachments = pendingAttachments }
+        if running && instruction.isEmpty && pendingSteering == nil { instruction = pendingInstruction; attachments = pendingAttachments }
         running = false; loadingModels = false; changingModel = false
         queuedPrompt = nil; geminiPromptID = nil; permissions = []; geminiPermissions = [:]
     }

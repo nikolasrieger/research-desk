@@ -16,7 +16,7 @@ struct DeskNavigationLabel: View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(selected ? Color(red: 0.55, green: 0.76, blue: 0.96) : DeskStyle.muted)
+                .foregroundStyle(selected ? DeskStyle.controlText : DeskStyle.muted)
                 .frame(width: 27, height: 27)
                 .background(Color.white.opacity(selected ? 0.065 : 0.035), in: RoundedRectangle(cornerRadius: 8))
             Text(title).font(.system(size: 12.5, weight: selected ? .semibold : .medium))
@@ -41,7 +41,7 @@ struct DeskNavigationStyle: ButtonStyle {
             label.foregroundStyle(selected ? Color.white.opacity(0.94) : DeskStyle.accent)
                 .background {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(selected ? DeskStyle.highlight.opacity(0.16) : Color.white.opacity(pressed ? 0.08 : hovered ? 0.04 : 0))
+                        .fill(Color.white.opacity(pressed ? 0.09 : selected ? 0.065 : hovered ? 0.035 : 0))
                         .overlay {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .strokeBorder(Color.white.opacity(selected ? 0.10 : hovered ? 0.06 : 0), lineWidth: 0.5)

@@ -1,50 +1,68 @@
 import SwiftUI
 
-/// Authenticate in a real terminal; the resulting SSH master is reused by
-/// the app's non-interactive file, agent, and status commands.
+/// Answer OpenSSH askpass challenges directly and reuse the authenticated master.
 struct SSHLoginPane: View {
     let host: String
     let onConnected: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var session: AgentSession
+    @StateObject private var session = SSHAuthentication()
     @State private var checking = false
     @State private var connected = false
     @State private var error = ""
+    @State private var response = ""
+    @State private var revealResponse = false
+    @FocusState private var responseFocused: Bool
 
     init(host: String, onConnected: @escaping () -> Void) {
         self.host = host
         self.onConnected = onConnected
-        _session = StateObject(wrappedValue: AgentSession(project: Project(name: host, path: "/", host: host), agent: "ssh-login", executable: nil))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("SSH login").font(DeskTypography.detailTitle)
-            Text("Connect to \(host). Enter your password or verification code in the terminal when prompted.")
-                .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
-            if validHost {
-                EmbeddedTerminal(session: session)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: DeskRadius.control))
-                    .overlay(RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(DeskStyle.edge))
-            } else {
-                DeskErrorBanner(message: "Choose a valid SSH host from your configuration.", title: "Invalid host")
-                Spacer()
+        VStack(spacing: 0) {
+            DeskSettingsHeader(title: "SSH login", subtitle: host, symbol: "key", dismiss: { dismiss() }) {
+                if checking { ProgressView().controlSize(.small) }
+                if connected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(DeskStyle.highlight).accessibilityLabel("Connected")
+                }
             }
-            if checking { Label("Checking connection…", systemImage: "network").font(DeskTypography.caption) }
-            if connected { Label("Connected. Research Desk can reuse this login.", systemImage: "checkmark.circle").font(DeskTypography.caption) }
-            if !error.isEmpty { DeskErrorBanner(message: error, title: "SSH login failed") }
-            HStack {
-                Spacer()
-                Button(connected ? "Done" : "Close") { dismiss() }
-                    .buttonStyle(DeskButtonStyle(prominent: connected))
-            }
+            Divider().overlay(DeskStyle.edge)
+            VStack(alignment: .leading, spacing: 14) {
+                if validHost {
+                    if !session.ended {
+                        if session.waiting {
+                            Text(session.prompt.trimmingCharacters(in: .whitespacesAndNewlines))
+                                .font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
+                                .textSelection(.enabled)
+                        } else {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Connecting…").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                            }
+                        }
+                        responseInput
+                    }
+                    if connected {
+                        Text("Connected").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                    }
+                } else {
+                    DeskErrorBanner(message: "Choose a valid SSH host from your configuration.", title: "Invalid host")
+                }
+                if !error.isEmpty { DeskErrorBanner(message: error, title: "SSH login failed") }
+            }.padding(24)
         }
-        .padding(24).frame(width: 680, height: 460).background(DeskStyle.background)
+        .deskSettingsSheet()
+        .onAppear { if validHost { session.start(host: host) } }
+        .onChange(of: session.waiting) { _, waiting in
+            if waiting { responseFocused = true }
+        }
         .onChange(of: session.ended) { _, ended in
             guard ended else { return }
+            response = ""; revealResponse = false
             guard session.exitCode == 0 else {
-                error = "The SSH connection ended before login completed. Check the terminal output and try again."
+                error = session.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                if error.isEmpty { error = "SSH login did not complete. Close and try again." }
                 return
             }
             checking = true
@@ -55,7 +73,52 @@ struct SSHLoginPane: View {
                 else { error = result.1.isEmpty ? "The login could not be reused for background commands." : result.1 }
             }
         }
-        .onDisappear { if !session.ended { session.stop() } }
+        .onDisappear {
+            response = ""; revealResponse = false
+            session.stop()
+        }
+    }
+
+    private var responseInput: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Group {
+                    if revealResponse { TextField("Password or code", text: $response) }
+                    else { SecureField("Password or code", text: $response) }
+                }
+                .textFieldStyle(.plain)
+                .font(DeskTypography.control)
+                .focused($responseFocused)
+                .onSubmit(sendResponse)
+                .accessibilityLabel("SSH authentication response")
+                Button {
+                    revealResponse.toggle()
+                    responseFocused = true
+                } label: { Image(systemName: revealResponse ? "eye.slash" : "eye") }
+                    .buttonStyle(.plain).foregroundStyle(DeskStyle.muted)
+                    .help(revealResponse ? "Hide response" : "Reveal response")
+                    .accessibilityLabel(revealResponse ? "Hide response" : "Reveal response")
+            }
+            .padding(.horizontal, 10).frame(height: 32)
+            .background(DeskStyle.background.opacity(0.65), in: RoundedRectangle(cornerRadius: DeskRadius.control))
+            .overlay(RoundedRectangle(cornerRadius: DeskRadius.control)
+                .strokeBorder(responseFocused ? DeskStyle.controlTint.opacity(0.5) : DeskStyle.edge, lineWidth: 0.5))
+            Button("Send", action: sendResponse)
+                .buttonStyle(DeskButtonStyle(prominent: true))
+                .disabled(!canSendResponse)
+                .help(session.waiting ? "Send response to SSH (Return)" : "Waiting for SSH")
+        }
+    }
+
+    private var canSendResponse: Bool {
+        session.waiting && !session.ended && !response.isEmpty && !response.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+    }
+
+    private func sendResponse() {
+        guard canSendResponse, session.send(response) else { return }
+        response = ""
+        revealResponse = false
+        responseFocused = true
     }
 
     private var validHost: Bool {

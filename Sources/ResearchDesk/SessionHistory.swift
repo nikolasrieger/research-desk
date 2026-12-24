@@ -7,6 +7,16 @@ struct SavedAgentSession: Codable, Identifiable, Sendable {
     let modified: Date
     var workspace: String? = nil
     var name: String? = nil
+    var executionHost: String? = nil
+
+    func workingProject(in project: Project) -> Project {
+        var working = project
+        working.host = executionHost ?? project.host
+        if let workspace, workspace.hasPrefix("/") { working.path = workspace }
+        return working
+    }
+
+    var executionKey: String { (executionHost.map { "host:" + $0 } ?? "project") + ":" + agent + ":" + id }
 
     var title: String {
         if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
