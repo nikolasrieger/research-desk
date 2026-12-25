@@ -12,6 +12,9 @@ struct DeskFilePicker: View {
     var multiple = false
     var extensions: Set<String> = []
     var prompt = "Choose"
+    var locations: [String] = []
+    var selectedLocation = ""
+    var selectLocation: ((String) -> Void)? = nil
     let choose: ([URL]) -> Void
     let cancel: () -> Void
     @State private var directory = ""
@@ -31,7 +34,24 @@ struct DeskFilePicker: View {
                     .background(DeskStyle.highlight.opacity(0.12), in: RoundedRectangle(cornerRadius: DeskRadius.card))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(DeskTypography.detailTitle)
-                    Text(host.isEmpty ? "This Mac" : host).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                    if let selectLocation {
+                        Menu {
+                            ForEach(locations, id: \.self) { location in
+                                Button { selectLocation(location) } label: {
+                                    if location == selectedLocation { Label(location, systemImage: "checkmark") }
+                                    else { Text(location) }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(selectedLocation).lineLimit(1).truncationMode(.middle)
+                                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                            }.font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .accessibilityLabel("Image location: " + selectedLocation)
+                    } else {
+                        Text(host.isEmpty ? "This Mac" : host).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                    }
                 }
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
@@ -142,6 +162,9 @@ enum PickerLocation {
     var allowedContentTypes: [UTType] = []
     var message = "Choose a file"
     var prompt = "Choose"
+    var locations: [String] = []
+    var selectedLocation = ""
+    var selectLocation: ((String) -> Void)? = nil
     private(set) var urls: [URL] = []
     var url: URL? { urls.first }
     func runModal() -> NSApplication.ModalResponse {

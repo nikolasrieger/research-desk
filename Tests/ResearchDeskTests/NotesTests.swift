@@ -93,7 +93,7 @@ final class NotesTests: XCTestCase {
         let source = root.appendingPathComponent("plot [final].png")
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: source)
-        let project = Project(name: "Notes", path: root.path)
+        let project = Project(name: "Notes", path: root.appendingPathComponent("project").path)
         let imported = try NoteAttachments.importImage(project: project, path: source.path, root: root.appendingPathComponent("attachments"))
         try FileManager.default.removeItem(at: source)
         XCTAssertTrue(FileManager.default.fileExists(atPath: imported.path))
@@ -101,6 +101,20 @@ final class NotesTests: XCTestCase {
         XCTAssertEqual(parsed.url, imported)
         XCTAssertEqual(parsed.alt, "plot final.png")
     }
+    func testLocalImageOutsideRemoteProjectIsStoredWithOwningProject() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("external.png")
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: source)
+        var project = Project(name: "Remote notes", path: "/remote/project")
+        project.host = "unreachable-test-host"
+        let imported = try NoteAttachments.importImage(project: project, path: source.path, sourceHost: "", root: root.appendingPathComponent("attachments"))
+        XCTAssertEqual(imported.deletingLastPathComponent().lastPathComponent, project.id.uuidString)
+        XCTAssertEqual(try Data(contentsOf: imported), try Data(contentsOf: source))
+    }
+
     func testInvalidImageDoesNotLeaveAnAttachment() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

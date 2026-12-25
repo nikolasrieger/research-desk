@@ -144,12 +144,15 @@ struct ContinuousConversationView: View {
 
     private func turn(_ reply: BriefReply) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !reply.instruction.isEmpty {
-                Text(reply.instruction)
-                    .font(DeskTypography.control).textSelection(.enabled)
-                    .padding(16).frame(maxWidth: 760, alignment: .leading)
-                    .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: 14))
-                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 32).padding(.top, 24)
+            let instruction = ConversationDisplay.instruction(reply.instruction)
+            if !instruction.isEmpty {
+                Group {
+                    if ConversationDisplay.isBackgroundUpdate(reply.instruction) {
+                        Label(instruction, systemImage: "bell").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                    } else {
+                        Text(instruction).font(DeskTypography.body).foregroundStyle(DeskStyle.accent).textSelection(.enabled)
+                    }
+                }.padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 8)
             }
             HStack {
                 Text(reply.provider.map { GeminiACP.agentLabel($0) } ?? session.agentName)
@@ -195,8 +198,8 @@ struct ContinuousConversationView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(reply.instruction.isEmpty ? "Reply \(index + 1)" : reply.instruction)
-                    .accessibilityLabel("Reply \(index + 1): \(reply.instruction)")
+                    .help(ConversationDisplay.instruction(reply.instruction).isEmpty ? "Reply \(index + 1)" : String(ConversationDisplay.instruction(reply.instruction).prefix(160)))
+                    .accessibilityLabel("Reply \(index + 1): \(ConversationDisplay.instruction(reply.instruction).prefix(160))")
                     .offset(y: 10 + position * track)
                 }
             }.frame(maxWidth: .infinity)

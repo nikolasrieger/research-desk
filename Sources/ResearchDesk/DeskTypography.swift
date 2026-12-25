@@ -12,11 +12,11 @@ enum DeskTypography {
     static let small = Font.system(size: 10)
     static let code = Font.system(size: 12, design: .monospaced)
 
-    static let markdownBody = Font.system(size: 14, design: .monospaced)
+    static let markdownBody = Font.system(size: 14)
 
     static func markdownHeading(_ level: Int) -> Font {
         let size: CGFloat = level == 1 ? 26 : level == 2 ? 20 : 17
-        return .system(size: size, weight: .medium, design: .monospaced)
+        return .system(size: size, weight: .medium)
     }
 }
 

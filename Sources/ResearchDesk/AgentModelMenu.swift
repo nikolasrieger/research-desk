@@ -32,7 +32,7 @@ struct AgentModelMenu: NSViewRepresentable {
         button.setAccessibilityLabel("Model and provider: " + title)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSButton, context: Context) -> CGSize? {
-        CGSize(width: nsView.intrinsicContentSize.width, height: 30)
+        CGSize(width: min(160, nsView.intrinsicContentSize.width), height: 30)
     }
 
     @MainActor final class Coordinator: NSObject {

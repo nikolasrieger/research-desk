@@ -774,7 +774,7 @@ enum Command {
         self.defaults = defaults
         if let data = defaults.data(forKey: "projectTabs"),
            let stored = try? JSONDecoder().decode([UUID: Int].self, from: data) {
-            projectTabs = stored.filter { (1...8).contains($0.value) }
+            projectTabs = stored.filter { (1...8).contains($0.value) && $0.value != 6 }
         }
         ideasSelected = defaults.bool(forKey: "ideasSelected")
         statisticsSelected = defaults.bool(forKey: "statisticsSelected")
@@ -1224,10 +1224,7 @@ enum Command {
                         .id(StatisticsProject(project).id)
                 } else {
                     VStack(spacing: 16) {
-                        DeskSpatialMark()
-                        DeskEyebrow(title: "Your research, connected")
-                        Text("A space for your next idea.")
-                            .font(.system(size: 32, weight: .light)).tracking(-1.2)
+                        Text("Open a project").font(DeskTypography.detailTitle)
                         HStack {
                             DeskSidebarToggle()
                             Button("Add local project") { model.addLocal() }.buttonStyle(DeskButtonStyle(prominent: true))
@@ -1297,10 +1294,9 @@ struct ProjectDetail: View {
     let project: Project
     let snapshot: Snapshot
     @ObservedObject var model: DeskModel
-    private var tab: Int { model.projectTabs[project.id].flatMap { $0 == 0 ? 1 : $0 } ?? 1 }
+    private var tab: Int { model.projectTabs[project.id].flatMap { $0 == 0 || $0 == 6 ? 1 : $0 } ?? 1 }
     @State private var favoritesOnly = false
     @State private var agentFilter = "all"
-    @State private var showSSHLogin = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1315,16 +1311,11 @@ struct ProjectDetail: View {
                 tabButton("Papers", "book", 4)
                 tabButton("Browser", "globe", 7)
                 tabButton("Artifacts", "globe", 5)
-                tabButton("Overnight sessions", "moon.stars", 6)
                 tabButton("Settings", "slider.horizontal.3", 8)
                   }
                 }.scrollIndicators(.hidden)
                   .onChange(of: tab, initial: true) { _, value in proxy.scrollTo(value, anchor: .center) }
               }
-                if project.isRemote {
-                    Button { showSSHLogin = true } label: { Label("SSH login", systemImage: "key") }
-                        .buttonStyle(DeskButtonStyle(compact: true)).help("Authenticate this SSH connection")
-                }
                 Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(DeskButtonStyle(compact: true)).help("Refresh project status").disabled(model.busy)
             }.padding(.horizontal, 12).padding(.top, 4)
@@ -1336,26 +1327,17 @@ struct ProjectDetail: View {
                 case 2: machineTerminal
                 case 4: PapersPane(project: project, library: model.papers)
                 case 5: ArtifactsPane(session: model.sessions[project.id], project: project).id(model.sessions[project.id].map(ObjectIdentifier.init))
-                case 6: OvernightSessionsPane(project: project)
                 case 7: WorkspaceBrowser(project: project)
                 case 8: ProjectSettingsPane(project: project)
                 default: notesPane
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(DeskStyle.background)
-                .clipShape(RoundedRectangle(cornerRadius: DeskRadius.card))
-                .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1) }
                 .padding(.horizontal, 8).padding(.top, 6)
             statusBar
         }
         .background { DeskMetalSurface() }
-        .sheet(isPresented: $showSSHLogin) {
-            SSHLoginPane(host: project.host) {
-                model.fileBrowser(for: project).load(project.path)
-                model.refresh()
-                model.refreshHistory(project, force: true)
-            }
-        }
+
     }
 
     @State private var showGitError = false

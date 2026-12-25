@@ -492,19 +492,8 @@ struct StatisticsPane: View {
         .onChange(of: year) { _, _ in selected = nil; rebuild() }
     }
     private func card(_ title: String, value: String, detail: String, index: Int) -> some View {
-        let series = stride(from: 0, to: days.count, by: 7).map { start in
-            days[start..<min(start + 7, days.count)].reduce(0.0) { total, day in
-                switch index {
-                case 0: return total + Double(day.jobs)
-                case 1: return total + day.computeSeconds / 3600
-                case 2: return total + day.selectedSeconds / 3600
-                default: return total + Double(day.tokens)
-                }
-            }
-        }
         return StatisticsMetricCard(title: title, value: value,
-                                    symbol: ["square.stack.3d.up", "cpu", "clock", "sparkle"][index],
-                                    selected: metric == index, series: series, action: { metric = index })
+                                    selected: metric == index, action: { metric = index })
             .help(detail + " · Chart shows activity across the selected year.")
     }
     private func color(_ level: Int) -> Color {

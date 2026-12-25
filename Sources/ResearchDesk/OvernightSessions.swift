@@ -231,27 +231,18 @@ struct OvernightSessionsPane: View {
 
     private func overnightMetric(_ title: String, value: String, symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: symbol).font(.system(size: 9, weight: .medium, design: .monospaced))
+            Label(title, systemImage: symbol).font(DeskTypography.caption)
                 .foregroundStyle(DeskStyle.muted)
             Text(value).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).padding(16).frame(height: 76)
-            .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
-            .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
+
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .top, spacing: 16) {
-                    Image(systemName: "moon.stars.fill")
-                        .font(.system(size: 26, weight: .light)).foregroundStyle(.indigo.opacity(0.9))
-                        .frame(width: 58, height: 58)
-                        .background(Color.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: DeskRadius.sheet))
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("AFTER HOURS").font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .tracking(2).foregroundStyle(DeskStyle.muted)
-                        Text("Overnight sessions").font(DeskTypography.pageTitle)
-                    }
+                    Text("Overnight sessions").font(DeskTypography.pageTitle)
                     Spacer()
                     if model.busy { ProgressView().controlSize(.small) }
                     Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }
@@ -261,36 +252,35 @@ struct OvernightSessionsPane: View {
                     Button { editingWindow = true } label: {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
-                                Label("WINDOW", systemImage: "moon")
+                                Label("Time", systemImage: "moon")
                                 Spacer()
                                 Image(systemName: "pencil")
-                            }.font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundStyle(DeskStyle.muted)
+                            }.font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                             HStack(alignment: .firstTextBaseline, spacing: 5) {
                                 Text(windowTime).font(.system(size: 14, weight: .semibold))
                                 Text(selectedZone.abbreviation(for: window.start) ?? window.zone)
                                     .font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
                             }.lineLimit(1)
                         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).padding(16).frame(height: 76)
-                            .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
-                            .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
+
                     }.buttonStyle(.plain).frame(minWidth: 0, maxWidth: .infinity)
                         .help("Edit session time and timezone · " + window.zone)
                         .popover(isPresented: $editingWindow) { windowEditor }
-                    overnightMetric("WORKER", value: project.isRemote ? project.host : "This Mac", symbol: "desktopcomputer")
-                    overnightMetric("DAILY BUDGET", value: "14.29 points", symbol: "gauge.with.dots.needle.33percent")
+                    overnightMetric("Runs on", value: project.isRemote ? project.host : "This Mac", symbol: "desktopcomputer")
+                    overnightMetric("Daily budget", value: "14.29 points", symbol: "gauge.with.dots.needle.33percent")
                 }
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
-                        Text("Plan your night").font(.system(size: 16, weight: .semibold))
+                        Text("Schedule").font(.system(size: 16, weight: .semibold))
                         Spacer()
                         Text(windowDate)
                             .font(DeskTypography.codeSmall).foregroundStyle(DeskStyle.muted)
                     }
-                    DeskEyebrow(title: "Research goal")
+                    Text("Research goal").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                     DeskChoiceMenu(title: goal.rawValue, choices: OvernightGoal.allCases.map(\.rawValue), selection: goal.rawValue) {
                         if let value = OvernightGoal(rawValue: $0) { goal = value }
                     }
-                    Text(goal.detail).font(.callout).foregroundStyle(DeskStyle.muted)
+
                     TextField("Additional instructions or questions to investigate", text: $instructions, axis: .vertical)
                         .lineLimit(3...8).textFieldStyle(.plain)
                         .font(DeskTypography.code)
@@ -298,42 +288,38 @@ struct OvernightSessionsPane: View {
                         .background(DeskStyle.surface)
                         .clipShape(RoundedRectangle(cornerRadius: DeskRadius.card))
                         .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1) }
-                    DeskEyebrow(title: "Model")
+                    Text("Model").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                     DeskChoiceMenu(title: selectedModel.capitalized, choices: ["Sonnet", "Opus", "Haiku"], selection: selectedModel.capitalized) {
                         selectedModel = $0.lowercased()
                     }
-                    Button("Arm this night", systemImage: "moon.stars") {
+                    Button("Schedule session", systemImage: "clock") {
                         // Only this explicit action installs and starts a detached, one-shot worker.
                         let captured = window
                         Task { await model.launch(goal: goal, instructions: instructions, model: selectedModel, window: captured) }
                     }.buttonStyle(DeskButtonStyle(prominent: true))
                         .disabled(model.busy || !validWindow || model.jobs.contains(where: \.active) || (goal == .custom && instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                }.padding(20)
-                    .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.sheet))
-                    .overlay { RoundedRectangle(cornerRadius: DeskRadius.sheet).strokeBorder(DeskStyle.edge, lineWidth: 1) }
+                }.padding(.vertical, 20)
+                Divider()
                 if !model.error.isEmpty { DeskErrorBanner(message: model.error, title: "Overnight session needs attention", onDismiss: { model.error = "" }) }
                 HStack {
-                    Text("Session journal").font(.system(size: 17, weight: .semibold))
+                    Text("Sessions").font(.system(size: 17, weight: .semibold))
                     Text("\(model.jobs.count)").font(DeskTypography.codeSmall).foregroundStyle(DeskStyle.muted)
                     Spacer()
                 }.padding(.top, 10)
                 if model.jobs.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "moon.zzz").font(.system(size: 26, weight: .light))
-                        Text("Quiet night so far").font(DeskTypography.label)
-                    }.foregroundStyle(DeskStyle.muted).frame(maxWidth: .infinity).padding(30)
-                        .background(DeskStyle.surface.opacity(0.5), in: RoundedRectangle(cornerRadius: DeskRadius.card))
+                    Text("No sessions").font(DeskTypography.label).foregroundStyle(DeskStyle.muted)
+                        .padding(.vertical, 20)
+
                 }
                 ForEach(model.jobs) { job in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text(job.goal.components(separatedBy: ":").first ?? job.goal).font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text(job.goal.components(separatedBy: ":").first ?? job.goal).font(DeskTypography.label)
                             Spacer()
                             Label(job.status.capitalized, systemImage: job.active ? "circle.fill" : "circle")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(job.status == "blocked" ? Color.orange : job.active ? DeskStyle.running : DeskStyle.muted)
-                                .padding(.horizontal, 9).padding(.vertical, 5)
-                                .background(DeskStyle.raised, in: Capsule())
+
                             if job.active { Button("Cancel") { Task { await model.cancel(job) } } }
                             Button("View report") { Task { await model.openReport(job) } }
                         }.buttonStyle(DeskButtonStyle(compact: true)).disabled(model.busy)
@@ -349,8 +335,8 @@ struct OvernightSessionsPane: View {
                         DisclosureGroup("Report location") {
                             Text(job.folder).font(.caption2.monospaced()).foregroundStyle(DeskStyle.muted).textSelection(.enabled)
                         }.font(DeskTypography.small).foregroundStyle(DeskStyle.muted)
-                    }.padding(18).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card))
-                        .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1) }
+                    }.padding(.vertical, 16)
+                    Divider()
                 }
                 if !model.report.isEmpty {
                     HStack { DeskEyebrow(title: "Report"); Spacer(); Button("Close") { model.report = "" }.buttonStyle(DeskButtonStyle(compact: true)) }

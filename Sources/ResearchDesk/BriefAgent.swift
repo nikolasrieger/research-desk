@@ -523,7 +523,7 @@ struct BriefAttachment: Identifiable {
         guard !running, !loadingHistory, saved.agent == agent, (agent != "claude" ? saved.id.range(of: #"^[A-Za-z0-9_-]{1,255}$"#, options: .regularExpression) != nil : UUID(uuidString: saved.id) != nil) else { return }
         let previous = transport; transport = nil; previous?.stop()
         jobsInstructionsSent = false; backgroundTaskIDs.removeAll()
-        sessionID = saved.id; resume = true; title = saved.title; error = ""; interrupted = false
+        sessionID = saved.id; resume = true; title = ConversationDisplay.title(saved.title); error = ""; interrupted = false
         let snapshot = AgentTranscriptStore.snapshot(project, id: saved.id, agent: agent)
         providerHandoff = snapshot?.handoff
         carriesProviderHistory = snapshot != nil
@@ -657,7 +657,7 @@ struct BriefAttachment: Identifiable {
         compacting = compact; compactionConfirmed = false; compactRequestID = nil
         progressTask?.cancel(); progressTask = nil; pendingProgress.removeAll()
         error = ""; permissions = []; progress = []; seenToolIDs.removeAll(); running = true; receivedResult = false; resultFailed = false; finalResponse = BriefFinalResponse()
-        if title == "New conversation" { title = String(text.prefix(90)) }
+        if title == "New conversation" { title = ConversationDisplay.title(text) }
         interrupted = false
         pendingInstruction = text; pendingAttachments = compact ? [] : attachments; status = project.isRemote ? "Connecting to \(project.host)…" : "Starting " + agentName + "…"
         if let connection = transport {
@@ -1576,18 +1576,13 @@ private struct BriefInstructionPreview: View, Equatable {
     let source: String
     @State private var expanded = false
     private var preview: String {
-        if source.contains("<task-notification>") {
-            if let start = source.range(of: "<summary>"), let end = source.range(of: "</summary>", range: start.upperBound..<source.endIndex) {
-                return String(source[start.upperBound..<end.lowerBound])
-            }
-            return "Background task notification"
-        }
-        return source.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+        ConversationDisplay.instruction(source).components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }.joined(separator: " ")
     }
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             ScrollView {
-                Text(source).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                Text(ConversationDisplay.instruction(source)).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
             }.frame(maxHeight: 180)
         } label: {
@@ -1610,7 +1605,7 @@ struct BriefAgentView: View {
     @StateObject private var dictation = ConsoleDictation()
     @FocusState private var instructionFocused: Bool
     @State private var inspector = 0
-    @State private var inspectorVisible = true
+    @State private var inspectorVisible = false
     @State private var previewPath: String?
     @State private var fileID: String?
     @State private var selected: Set<Int> = []
@@ -1637,8 +1632,10 @@ struct BriefAgentView: View {
                         .help("Reload saved messages").accessibilityLabel("Reload saved messages")
                         .disabled(session.running || session.loadingHistory || session.reloading)
                 }
-                Button("Continue conversation", systemImage: "play") { session.continueConversation() }
-                    .disabled(!session.canContinue || session.reloading)
+                if session.interrupted {
+                    Button("Continue", systemImage: "play") { session.continueConversation() }
+                        .disabled(!session.canContinue || session.reloading)
+                }
                 Button { inspectorVisible.toggle() } label: { Image(systemName: "sidebar.right") }
                     .help(inspectorVisible ? "Hide inspector" : "Show inspector")
                     .accessibilityLabel(inspectorVisible ? "Hide inspector" : "Show inspector")
@@ -1663,14 +1660,10 @@ struct BriefAgentView: View {
                     BriefDraftView(draft: session.draft) { composer }
                 }.frame(minWidth: 240, idealWidth: 600, maxWidth: .infinity)
                     .background(DeskStyle.background)
-                    .clipShape(RoundedRectangle(cornerRadius: DeskRadius.card))
-                    .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1) }
                 if inspectorVisible {
                     inspectorPane.frame(minWidth: 240, idealWidth: inspector == 1 ? 440 : 300, maxWidth: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: DeskRadius.card))
-                        .overlay { RoundedRectangle(cornerRadius: DeskRadius.card).strokeBorder(DeskStyle.edge, lineWidth: 1) }
                 }
-            }.padding(8)
+            }
         }
         .background(DeskStyle.background)
         .overlay(alignment: .bottomTrailing) {
@@ -1783,39 +1776,36 @@ struct BriefAgentView: View {
             HStack(spacing: 8) {
                 modelSelector
                 Menu {
-                    Button("From this Mac…") { attachFiles(FileAttachmentReader.chooseLocal(), host: nil) }
-                    if session.workspaceProject.isRemote {
-                        Button("From \(session.workspaceProject.host)…") { showAttachRemote = true }
+                    Menu("Attach file", systemImage: "paperclip") {
+                        Button("From this Mac…") { attachFiles(FileAttachmentReader.chooseLocal(), host: nil) }
+                        if session.workspaceProject.isRemote {
+                            Button("From \(session.workspaceProject.host)…") { showAttachRemote = true }
+                        }
                     }
-                } label: { Label("Attach", systemImage: "paperclip").labelStyle(.iconOnly) }
+                    Button("Skills…") { showSharedSkills = true }
+                } label: { Image(systemName: "ellipsis").frame(width: 14, height: 14) }
                     .menuStyle(.button).buttonStyle(DeskButtonStyle(compact: true)).menuIndicator(.hidden).fixedSize()
+                    .help("More message actions").accessibilityLabel("More message actions")
                     .disabled(session.loadingHistory || session.reloading)
-                    .help("Add text files as reference for the next message")
-                Button("Skills", systemImage: "sparkle") { showSharedSkills = true }
-                    .buttonStyle(DeskButtonStyle(compact: true))
-                    .disabled(session.loadingHistory || session.reloading)
-                Spacer(minLength: 0)
-                Button {
-                    dictation.toggle { text in
-                        let separator = session.instruction.isEmpty || session.instruction.last?.isWhitespace == true ? "" : " "
-                        session.instruction += separator + text
-                        instructionFocused = true
-                    }
-                } label: {
-                    Label(dictation.recording ? "Stop dictation" : "Dictate",
-                          systemImage: dictation.recording ? "stop.circle.fill" : "mic")
+                Button { toggleDictation() } label: {
+                    Image(systemName: dictation.recording ? "stop.circle" : "mic").frame(width: 14, height: 14)
                 }
-                .buttonStyle(DeskButtonStyle(prominent: dictation.recording))
-                .disabled(dictation.busy || session.loadingHistory)
-                .help("Transcribe on this Mac and add to your draft without sending")
-                if session.running {
-                    Button("Steer current turn", systemImage: "arrow.triangle.turn.up.right.diamond") { session.steerCurrentTurn() }
+                    .buttonStyle(DeskButtonStyle(prominent: dictation.recording, compact: true))
+                    .disabled(dictation.busy || session.loadingHistory || session.reloading)
+                    .help(dictation.recording ? "Stop dictation" : "Dictate")
+                    .accessibilityLabel(dictation.recording ? "Stop dictation" : "Dictate")
+                Spacer(minLength: 0)
+                if session.running && !session.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("Steer", systemImage: "arrow.triangle.turn.up.right.diamond") { session.steerCurrentTurn() }
                         .buttonStyle(DeskButtonStyle())
                         .disabled(!canSendInstruction || !session.canSteer)
                         .help(session.agent == "codex" ? "Apply this message to the active Codex turn" : "Interrupt the current turn, then resume with this update")
                 }
                 Button(session.running ? "Queue message" : "Send instruction", systemImage: session.running ? "text.badge.plus" : "arrow.up") { session.send() }
+                    .labelStyle(.iconOnly)
                     .buttonStyle(DeskButtonStyle(prominent: true))
+                    .help(session.running ? "Queue message" : "Send message")
+                    .accessibilityLabel(session.running ? "Queue message" : "Send message")
                     .disabled(!canSendInstruction)
                     .keyboardShortcut(.return, modifiers: .command)
             }
@@ -1852,6 +1842,13 @@ struct BriefAgentView: View {
                 case .failure(let failure): session.error = failure.localizedDescription
                 }
             }
+        }
+    }
+    private func toggleDictation() {
+        dictation.toggle { text in
+            let separator = session.instruction.isEmpty || session.instruction.last?.isWhitespace == true ? "" : " "
+            session.instruction += separator + text
+            instructionFocused = true
         }
     }
     private var modelSelector: some View {

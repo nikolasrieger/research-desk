@@ -3,13 +3,17 @@ import AppKit
 
 /// Imported images live alongside workspace storage, independent of temporary previews.
 enum NoteAttachments {
-    static func importImage(project: Project, path: String, root: URL? = nil) throws -> URL {
+    static func importImage(project: Project, path: String, sourceHost: String? = nil, root: URL? = nil) throws -> URL {
         let directory = (root ?? WorkspaceStorage.fileURL.deletingLastPathComponent().appendingPathComponent("NoteAttachments"))
             .appendingPathComponent(project.id.uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(URL(fileURLWithPath: path).pathExtension.lowercased())
         do {
-            try FileBrowserIO.copyFile(project, path: path, to: url, limit: 15_000_000)
+            var source = project
+            if let sourceHost { source.host = sourceHost }
+            // This picker explicitly allows any readable image on the chosen machine.
+            source.path = "/"
+            try FileBrowserIO.copyFile(source, path: path, to: url, limit: 15_000_000)
             let data = try Data(contentsOf: url)
             guard PreviewContent(data: data, extension: url.pathExtension).image != nil else {
                 throw ResearchError.message("Choose a supported image file (PNG, JPEG, GIF, TIFF, HEIC, BMP or WebP).")
@@ -464,6 +468,8 @@ struct NoteImagePicker: View {
     let project: Project
     let insert: (URL, String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var useMacBook = false
+    private var sourceHost: String { useMacBook ? "" : project.host }
     @State private var busy = false
     @State private var error = ""
     var body: some View {
@@ -471,13 +477,18 @@ struct NoteImagePicker: View {
             if !error.isEmpty {
                 DeskErrorBanner(message: error, title: "Could not add image", onDismiss: { error = "" }).padding(12)
             }
-            DeskFilePicker(title: "Add project image", host: project.host, initialPath: project.path, root: project.path,
+            DeskFilePicker(title: "Add image", host: sourceHost, initialPath: useMacBook ? NSHomeDirectory() : project.path,
                 extensions: ["png", "jpg", "jpeg", "gif", "tiff", "tif", "bmp", "heic", "webp"],
-                prompt: project.isRemote ? "Download and insert" : "Insert image", choose: { urls in
+                prompt: "Insert image",
+                locations: project.isRemote ? [project.host, "This MacBook"] : [],
+                selectedLocation: useMacBook ? "This MacBook" : project.host,
+                selectLocation: project.isRemote ? { useMacBook = $0 == "This MacBook" } : nil,
+                choose: { urls in
                     guard let url = urls.first else { return }
+                    let host = sourceHost
                     busy = true; error = ""
                     Task {
-                        let result = await Task.detached { Result { try NoteAttachments.importImage(project: project, path: url.path) } }.value
+                        let result = await Task.detached { Result { try NoteAttachments.importImage(project: project, path: url.path, sourceHost: host) } }.value
                         busy = false
                         switch result {
                         case .success(let imported): insert(imported, url.lastPathComponent); dismiss()
@@ -485,6 +496,7 @@ struct NoteImagePicker: View {
                         }
                     }
                 }, cancel: { dismiss() })
+                .id(sourceHost)
                 .disabled(busy)
                 .overlay { if busy { ProgressView("Importing image…").padding(24).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.card)) } }
         }.background(DeskStyle.background).interactiveDismissDisabled(busy)
