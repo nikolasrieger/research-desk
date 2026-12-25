@@ -73,12 +73,8 @@ struct DeskErrorMessage: View {
             HStack {
                 Text(title).font(DeskTypography.sectionTitle)
                 Spacer()
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text.details, forType: .string)
-                } label: { Image(systemName: "doc.on.doc") }
+                DeskCopyButton(text: text.details, hint: "Copy error details", accessibilityName: "Copy error details")
                     .buttonStyle(DeskButtonStyle(compact: true))
-                    .help("Copy error details").accessibilityLabel("Copy error details")
             }
             ScrollView {
                 Text(text.details).font(DeskTypography.codeSmall).textSelection(.enabled)

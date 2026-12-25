@@ -85,31 +85,31 @@ struct FileCopyButton: View {
     let project: Project
     let path: String
     @State private var copying = false
-    @State private var copied = false
+    @StateObject private var feedback = CopyFeedback()
     @State private var error = ""
     @State private var showError = false
     var body: some View {
         Button {
             guard !copying else { return }
-            copying = true; copied = false; error = ""
+            copying = true; feedback.clear(); error = ""
             let project = project, path = path
             Task {
                 let result = await Task.detached { Result { try FileClipboard.prepare(project: project, path: path) } }.value
                 copying = false
                 do {
                     try FileClipboard.write(result.get())
-                    copied = true
-                    try? await Task.sleep(for: .seconds(2))
-                    copied = false
+                    feedback.succeeded()
                 } catch { self.error = error.localizedDescription; showError = true }
             }
         } label: {
             if copying { ProgressView().controlSize(.mini).frame(width: 14, height: 14) }
-            else { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
+            else { Image(systemName: feedback.copied ? "checkmark" : "doc.on.doc") }
         }
         .buttonStyle(DeskButtonStyle(compact: true)).disabled(copying)
-        .help(copying ? "Preparing copy…" : copied ? "Copied" : "Copy text, file, or image to clipboard")
-        .accessibilityLabel(copied ? "Copied" : "Copy text, file, or image")
+        .help(copying ? "Preparing copy…" : feedback.copied ? "Copied" : "Copy text, file, or image to clipboard")
+        .accessibilityLabel(feedback.copied ? "Copied" : "Copy text, file, or image")
+        .onChange(of: path) { _, _ in feedback.clear() }
+        .onDisappear { feedback.clear() }
         .popover(isPresented: $showError) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Could not copy file").font(DeskTypography.sheetTitle)

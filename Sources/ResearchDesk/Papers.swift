@@ -269,7 +269,6 @@ private struct PaperDetail: View {
     let project: Project
     @ObservedObject var library: PaperLibrary
     @State private var tags = ""
-    @State private var copied = false
     @State private var showTags = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -279,12 +278,7 @@ private struct PaperDetail: View {
                     Image(systemName: "arrow.up.right.square")
                 }.help(paper.sourceURL == nil ? "Open on arXiv" : "Open paper link")
                     .accessibilityLabel(paper.sourceURL == nil ? "Open on arXiv" : "Open paper link")
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(paper.bibtex, forType: .string)
-                    copied = true
-                } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
-                    .help(copied ? "BibTeX copied" : "Copy BibTeX").accessibilityLabel("Copy BibTeX")
+                DeskCopyButton(text: paper.bibtex, hint: "Copy BibTeX", accessibilityName: "Copy BibTeX")
                 Button {
                     tags = paper.tags.joined(separator: ", ")
                     showTags.toggle()
@@ -305,11 +299,7 @@ private struct PaperDetail: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
-            .task(id: copied) {
-                guard copied else { return }
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                copied = false
-            }
+
     }
     private var tagEditor: some View {
         VStack(alignment: .leading, spacing: 12) {

@@ -161,12 +161,8 @@ struct ContinuousConversationView: View {
                     Label("Interrupted", systemImage: "pause.circle").font(.caption).foregroundStyle(.orange)
                 }
                 Spacer()
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(reply.markdown, forType: .string)
-                } label: { Image(systemName: "doc.on.doc") }
+                DeskCopyButton(text: reply.markdown, hint: "Copy response as Markdown", accessibilityName: "Copy response")
                     .buttonStyle(.plain).foregroundStyle(DeskStyle.muted)
-                    .help("Copy response as Markdown").accessibilityLabel("Copy response")
             }.padding(.horizontal, 32).padding(.top, 20)
             MarkdownPreview(source: reply.markdown, rendersTables: true, linksFilePaths: true, scrollsVertically: false).equatable()
             Divider().padding(.horizontal, 32)

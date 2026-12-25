@@ -31,9 +31,14 @@ final class BriefTransport: @unchecked Sendable {
         }
     }
 
-    func run(project: Project, executable: String?, sessionID: String, resume: Bool, model: String = "", agent: String = "claude") throws -> BoundedEventStream<Event> {
+    func run(project: Project, executable: String?, sessionID: String, resume: Bool, model: String = "", agent: String = "claude", textOnly: Bool = false) throws -> BoundedEventStream<Event> {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     "--permission-prompt-tool", "stdio", "--permission-mode", "auto", resume ? "--resume" : "--session-id", sessionID]
+        if textOnly && agent == "claude" {
+            args += ["--tools", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
+                     "--disable-slash-commands", "--no-session-persistence", "--max-turns", "1",
+                     "--setting-sources", "", "--settings", "{\"disableAllHooks\":true}"]
+        }
         if !model.isEmpty { args += ["--model", model] }
         if agent == "codex" {
             args = ["app-server", "-c", "approvals_reviewer=\"auto_review\"",

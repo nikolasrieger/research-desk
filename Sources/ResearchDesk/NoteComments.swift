@@ -39,6 +39,7 @@ final class CommentTextView: NSTextView {
     var addComment: ((NSRange) -> Void)?
     var openComment: ((UUID) -> Void)?
     var comments: [NoteComment] = []
+    private var chatPopover: NSPopover?
     override func menu(for event: NSEvent) -> NSMenu? {
         let selection = selectedRange()
         let menu = super.menu(for: event) ?? NSMenu()
@@ -48,15 +49,43 @@ final class CommentTextView: NSTextView {
         item.representedObject = NSValue(range: selection)
         menu.insertItem(.separator(), at: 0)
         menu.insertItem(item, at: 0)
+        let chat = NSMenuItem(title: "Chat", action: #selector(chatWithSelection), keyEquivalent: "")
+        chat.target = self
+        chat.isEnabled = selection.length > 0
+        chat.representedObject = NSValue(range: selection)
+        menu.insertItem(chat, at: 0)
         return menu
     }
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(createComment) { return selectedRange().length > 0 }
+        if item.action == #selector(createComment) || item.action == #selector(chatWithSelection) { return selectedRange().length > 0 }
         return super.validateUserInterfaceItem(item)
     }
     @objc private func createComment(_ sender: NSMenuItem) {
         let range = (sender.representedObject as? NSValue)?.rangeValue ?? selectedRange()
         if range.length > 0 { addComment?(range) }
+    }
+    @objc private func chatWithSelection(_ sender: NSMenuItem) {
+        let range = (sender.representedObject as? NSValue)?.rangeValue ?? selectedRange()
+        guard range.length > 0, range.location != NSNotFound, NSMaxRange(range) <= (string as NSString).length,
+              let window else { return }
+        let quote = (string as NSString).substring(with: range)
+        chatPopover?.performClose(nil)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        let controller = NSHostingController(rootView: NoteQuickChatView(quote: quote, close: { [weak popover] in
+            popover?.performClose(nil)
+        }))
+        controller.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = controller
+        let screenRect = firstRect(forCharacterRange: range, actualRange: nil)
+        let anchor = convert(window.convertFromScreen(screenRect), from: nil).intersection(visibleRect)
+        chatPopover = popover
+        popover.show(relativeTo: anchor.isEmpty ? NSRect(x: visibleRect.midX, y: visibleRect.midY, width: 1, height: 1) : anchor,
+                     of: self, preferredEdge: .maxY)
+    }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { chatPopover?.performClose(nil); chatPopover = nil }
+        super.viewWillMove(toWindow: newWindow)
     }
     override func mouseUp(with event: NSEvent) {
         super.mouseUp(with: event)

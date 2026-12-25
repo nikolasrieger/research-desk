@@ -347,10 +347,8 @@ struct JobsPane: View {
                         Button("Restore hidden jobs (\(model.hiddenJobs.count))", systemImage: "eye") { model.restoreHidden() }
                     }
                     Divider()
-                    Button("Copy agent instructions", systemImage: "doc.on.doc") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(JobsInstructions.text + "\nCurrent workspace root: " + project.path + "\nUse this exact root in the project field, even when the command runs in a subdirectory.", forType: .string)
-                    }
+                    DeskCopyButton(text: JobsInstructions.text + "\nCurrent workspace root: " + project.path + "\nUse this exact root in the project field, even when the command runs in a subdirectory.",
+                                   title: "Copy agent instructions", hint: "Copy agent instructions", accessibilityName: "Copy agent instructions")
                 } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .help("Job options").accessibilityLabel("Job options")

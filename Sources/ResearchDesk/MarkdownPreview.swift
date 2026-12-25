@@ -350,21 +350,13 @@ private struct MarkdownContentHeight: PreferenceKey {
 private struct MarkdownCodeBlock: View {
     let text: String
     let scrollsHorizontally: Bool
-    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Spacer()
-                Button {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(text, forType: .string)
-                } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(DeskTypography.small).frame(width: 24, height: 24)
-                }.buttonStyle(.plain).foregroundStyle(DeskStyle.muted)
-                    .help(copied ? "Copied" : "Copy code")
-                    .accessibilityLabel(copied ? "Copied code" : "Copy code")
+                DeskCopyButton(text: text, hint: "Copy code", accessibilityName: "Copy code", iconFrame: 24)
+                    .font(DeskTypography.small).buttonStyle(.plain).foregroundStyle(DeskStyle.muted)
             }.padding(.horizontal, 6).padding(.top, 4)
             if scrollsHorizontally {
                 MarkdownOverflowScroll {
@@ -380,11 +372,7 @@ private struct MarkdownCodeBlock: View {
         }
         .background(scrollsHorizontally ? DeskStyle.surface : DeskStyle.background, in: RoundedRectangle(cornerRadius: DeskRadius.control))
         .overlay(RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(DeskStyle.edge, lineWidth: 0.5))
-        .task(id: copied) {
-            guard copied else { return }
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            copied = false
-        }
+
     }
 }
 
