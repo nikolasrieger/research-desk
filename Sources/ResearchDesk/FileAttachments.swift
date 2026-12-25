@@ -33,12 +33,12 @@ enum FileAttachmentReader {
         return .success(BriefAttachment(label: label, text: body + note))
     }
 
-    @MainActor static func chooseLocal() -> [String] {
+    @MainActor static func chooseLocal(_ completion: @escaping @MainActor ([String]) -> Void) {
         let panel = DeskOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.message = "Choose files to attach as reference"
-        return panel.runModal() == .OK ? panel.urls.map(\.path) : []
+        panel.begin { response in completion(response == .OK ? panel.urls.map(\.path) : []) }
     }
 }
 

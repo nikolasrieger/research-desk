@@ -100,9 +100,11 @@ struct ProjectFolderPicker: View {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = true
         panel.prompt = "Add projects"
-        guard panel.runModal() == .OK else { return }
-        choose(panel.urls)
-        dismiss()
+        panel.begin { response in
+            guard response == .OK else { return }
+            choose(panel.urls)
+            dismiss()
+        }
     }
 
     private func browse(_ input: String) {

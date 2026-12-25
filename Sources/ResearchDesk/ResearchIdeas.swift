@@ -192,7 +192,8 @@ struct ResearchIdeasPane: View {
                                 panel.message = "Choose parent folder"
                                 panel.canChooseFiles = false; panel.canChooseDirectories = true
                                 panel.initialPath = ideas[index].parent
-                                if panel.runModal() == .OK, let path = panel.url?.path { field(\.parent).wrappedValue = path }
+                                let parentField = field(\.parent)
+                                panel.begin { response in if response == .OK, let path = panel.url?.path { parentField.wrappedValue = path } }
                             }
                         }
                         TextField("New folder name", text: field(\.folder)).textFieldStyle(DeskFieldStyle())

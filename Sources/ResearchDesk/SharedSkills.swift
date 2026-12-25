@@ -74,20 +74,32 @@ private enum SharedSkillBundles {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = args
-        let output = Pipe()
-        let inputURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        guard FileManager.default.createFile(atPath: inputURL.path, contents: archive, attributes: [.posixPermissions: 0o600]) else {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let inputURL = scratch.appendingPathComponent("in.zip")
+        let outputURL = scratch.appendingPathComponent("out")
+        guard FileManager.default.createFile(atPath: inputURL.path, contents: archive, attributes: [.posixPermissions: 0o600]),
+              FileManager.default.createFile(atPath: outputURL.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        defer { try? FileManager.default.removeItem(at: inputURL) }
         let input = try FileHandle(forReadingFrom: inputURL)
         defer { try? input.close() }
+        // Write stdout to a file, not a pipe: with ControlPersist a newly started
+        // SSH master inherits the pipe and keeps it open, so a pipe read never ends.
+        let output = try FileHandle(forWritingTo: outputURL)
+        defer { try? output.close() }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
         try process.run()
-        let result = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        if finished.wait(timeout: .now() + 60) == .timedOut {
+            process.terminate()
+            throw ResearchError.message("Staging the skill on \(project.host) timed out. Check the SSH connection (use SSH login if it expired).")
+        }
+        let result = (try? Data(contentsOf: outputURL)) ?? Data()
         guard process.terminationStatus == 0,
               let path = try? JSONDecoder().decode(String.self, from: result), path.hasPrefix("/") else {
             throw ResearchError.message("Could not stage the skill on \(project.host). Check SSH access and Python 3.")
@@ -213,7 +225,11 @@ struct SharedSkillsPane: View {
                                     VStack(alignment: .leading, spacing: 10) {
                                         Text(skill.files.joined(separator: " · "))
                                             .font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
-                                        Text(skill.instructions).font(DeskTypography.code)
+                                        // Rendering a whole 80 KB SKILL.md as one selectable Text inside
+                                        // measured, nested scroll views stalls layout on the main thread.
+                                        let excerpt = String(skill.instructions.prefix(4000))
+                                        Text(excerpt + (skill.instructions.count > 4000 ? "\n\n… (preview truncated; the full text is attached)" : ""))
+                                            .font(DeskTypography.code)
                                     }
                                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10)
                                 }
@@ -254,14 +270,16 @@ struct SharedSkillsPane: View {
         let panel = DeskOpenPanel()
         panel.allowedContentTypes = [.zip]
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        busy = true; error = ""
-        Task {
-            defer { busy = false }
-            do {
-                try await Task.detached { try SharedSkillBundles.importZIP(url) }.value
-                reload()
-            } catch { self.error = error.localizedDescription }
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            busy = true; error = ""
+            Task {
+                defer { busy = false }
+                do {
+                    try await Task.detached { try SharedSkillBundles.importZIP(url) }.value
+                    reload()
+                } catch { self.error = error.localizedDescription }
+            }
         }
     }
 

@@ -232,10 +232,12 @@ struct ArtifactsPane: View {
         panel.allowedContentTypes = [.html]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let selected = panel.url else { return }
-        request = UUID(); loading = false; htmlFile = nil
-        input = selected.absoluteString; url = selected; error = ""; webError = ""
-        remember(selected.absoluteString)
+        panel.begin { response in
+            guard response == .OK, let selected = panel.url else { return }
+            request = UUID(); loading = false; htmlFile = nil
+            input = selected.absoluteString; url = selected; error = ""; webError = ""
+            remember(selected.absoluteString)
+        }
     }
     private func openHTML(_ value: String, force: Bool = false) {
         previewCancellation?.cancel()

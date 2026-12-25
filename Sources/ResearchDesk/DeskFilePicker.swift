@@ -167,13 +167,30 @@ enum PickerLocation {
     var selectLocation: ((String) -> Void)? = nil
     private(set) var urls: [URL] = []
     var url: URL? { urls.first }
-    func runModal() -> NSApplication.ModalResponse {
+
+    /// Shows the picker without blocking. A nested modal loop started from a SwiftUI
+    /// action keeps SwiftUI from applying updates until it returns, so the picker's own
+    /// view froze (busy spinner, dead buttons; only AppKit text fields reacted).
+    func begin(_ completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 650, height: 510), styleMask: [.titled], backing: .buffered, defer: false)
         panel.title = message
-        panel.contentView = NSHostingView(rootView: DeskFilePicker(title: message, host: host, initialPath: initialPath ?? directoryURL?.path ?? "~", directoriesOnly: canChooseDirectories && !canChooseFiles, multiple: allowsMultipleSelection, extensions: Set(allowedContentTypes.flatMap { $0.tags[.filenameExtension] ?? [] }), prompt: prompt, choose: { [weak self] in self?.urls = $0; NSApp.stopModal(withCode: .OK) }, cancel: { NSApp.stopModal(withCode: .cancel) }))
-        panel.center()
-        let result = NSApp.runModal(for: panel)
-        panel.orderOut(nil)
-        return result
+        panel.isReleasedWhenClosed = false
+        let parent = NSApp.keyWindow ?? NSApp.mainWindow
+        var done = false
+        let finish: @MainActor (NSApplication.ModalResponse) -> Void = { [self] response in
+            guard !done else { return }
+            done = true
+            if let parent { parent.endSheet(panel) } else { panel.orderOut(nil) }
+            panel.contentView = nil
+            completion(response)
+            _ = self
+        }
+        panel.contentView = NSHostingView(rootView: DeskFilePicker(title: message, host: host, initialPath: initialPath ?? directoryURL?.path ?? "~", directoriesOnly: canChooseDirectories && !canChooseFiles, multiple: allowsMultipleSelection, extensions: Set(allowedContentTypes.flatMap { $0.tags[.filenameExtension] ?? [] }), prompt: prompt, choose: { [self] in urls = $0; finish(.OK) }, cancel: { finish(.cancel) }))
+        if let parent {
+            parent.beginSheet(panel)
+        } else {
+            panel.center()
+            panel.makeKeyAndOrderFront(nil)
+        }
     }
 }

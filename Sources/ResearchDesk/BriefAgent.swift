@@ -1782,7 +1782,7 @@ struct BriefAgentView: View {
                 modelSelector
                 Menu {
                     Menu("Attach file", systemImage: "paperclip") {
-                        Button("From this Mac…") { attachFiles(FileAttachmentReader.chooseLocal(), host: nil) }
+                        Button("From this Mac…") { FileAttachmentReader.chooseLocal { attachFiles($0, host: nil) } }
                         if session.workspaceProject.isRemote {
                             Button("From \(session.workspaceProject.host)…") { showAttachRemote = true }
                         }
