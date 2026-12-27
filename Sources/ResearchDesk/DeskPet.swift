@@ -16,11 +16,25 @@ struct DeskPet {
         sippingImageName: "teacup-hedgehog-christmas-3d-sipping",
         isFestive: true
     )
+#elseif CARNIVAL_PET
+    static let teacupHedgehog = DeskPet(
+        name: "Teacup hedgehog",
+        imageName: "teacup-hedgehog-carnival-3d",
+        sippingImageName: "teacup-hedgehog-carnival-3d-sipping",
+        isFestive: false
+    )
+#elseif EASTER_PET
+    static let teacupHedgehog = DeskPet(
+        name: "Teacup hedgehog",
+        imageName: "teacup-hedgehog-easter-3d",
+        sippingImageName: "teacup-hedgehog-easter-3d-sipping",
+        isFestive: false
+    )
 #else
     static let teacupHedgehog = DeskPet(
         name: "Teacup hedgehog",
-        imageName: "teacup-hedgehog-christmas-3d",
-        sippingImageName: "teacup-hedgehog-christmas-3d-sipping",
+        imageName: "teacup-hedgehog-3d",
+        sippingImageName: "teacup-hedgehog-3d-sipping",
         isFestive: false
     )
 #endif
