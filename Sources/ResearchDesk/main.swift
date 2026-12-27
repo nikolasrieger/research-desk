@@ -741,6 +741,16 @@ enum Command {
         }
     }
     private var fileBrowsers: [UUID: FileBrowserModel] = [:]
+    private var texEditors: [UUID: TeXEditorModel] = [:]
+
+    func texEditor(for project: Project) -> TeXEditorModel {
+        if let editor = texEditors[project.id] { return editor }
+        let editor = TeXEditorModel(defaults: defaults,
+                                    initialDirectory: project.isRemote ? nil : URL(fileURLWithPath: project.path),
+                                    projectID: project.id, project: project)
+        texEditors[project.id] = editor
+        return editor
+    }
     private var historyChecked: [UUID: Date] = [:]
     private var historyAttempted: [UUID: Date] = [:]
 
@@ -774,7 +784,7 @@ enum Command {
         self.defaults = defaults
         if let data = defaults.data(forKey: "projectTabs"),
            let stored = try? JSONDecoder().decode([UUID: Int].self, from: data) {
-            projectTabs = stored.filter { (1...8).contains($0.value) && $0.value != 6 }
+            projectTabs = stored.filter { (1...9).contains($0.value) && $0.value != 6 }
         }
         ideasSelected = defaults.bool(forKey: "ideasSelected")
         statisticsSelected = defaults.bool(forKey: "statisticsSelected")
@@ -1280,12 +1290,31 @@ enum Command {
             }
         }
         .commands {
+            TeXEditorCommands()
+            CommandGroup(after: .newItem) {
+                Button("TeX Editor") {
+                    if let project = model.current {
+                        model.statisticsSelected = false
+                        model.ideasSelected = false
+                        model.projectTabs[project.id] = 9
+                    }
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(model.current == nil)
+            }
             CommandGroup(after: .toolbar) {
                 Button(sidebarHidden ? "Show workspace sidebar" : "Hide workspace sidebar") { sidebarHidden.toggle() }
                     .keyboardShortcut("s", modifiers: [.control, .command])
             }
         }
 
+        WindowGroup("Preview", id: "file-preview", for: PreviewWindowRequest.self) { $request in
+            if let request {
+                StandaloneFilePreview(request: request).id(request)
+            }
+        }
+        .defaultSize(width: 1100, height: 800)
+        .windowResizability(.contentMinSize)
     }
 }
 
@@ -1308,6 +1337,7 @@ struct ProjectDetail: View {
                 tabButton("Agent console", "terminal", 1)
                 tabButton("Terminal", "greaterthan.square", 2)
                 tabButton("Notes", "note.text", 3)
+                tabButton("TeX Editor", "doc.text", 9)
                 tabButton("Papers", "book", 4)
                 tabButton("Browser", "globe", 7)
                 tabButton("Artifacts", "globe", 5)
@@ -1329,6 +1359,7 @@ struct ProjectDetail: View {
                 case 5: ArtifactsPane(session: model.sessions[project.id], project: project).id(model.sessions[project.id].map(ObjectIdentifier.init))
                 case 7: WorkspaceBrowser(project: project)
                 case 8: ProjectSettingsPane(project: project)
+                case 9: TeXEditorPane(model: model.texEditor(for: project)).id(project.id)
                 default: notesPane
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

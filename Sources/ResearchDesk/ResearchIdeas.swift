@@ -11,6 +11,11 @@ struct ResearchIdea: Identifiable, Codable {
     var completed: Bool?
     var projectID: UUID?
 
+    static func ordered(_ ideas: [Self], showCompleted: Bool) -> [Self] {
+        let active = ideas.filter { $0.completed != true }
+        return showCompleted ? active + ideas.filter { $0.completed == true } : active
+    }
+
     mutating func separateTitleAndNotes() {
         guard let newline = title.firstIndex(where: \.isNewline) else { return }
         let remainder = String(title[title.index(after: newline)...]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,6 +67,7 @@ enum ResearchProjectSetup {
 struct ResearchIdeasPane: View {
     @ObservedObject var model: DeskModel
     @AppStorage("researchIdeas", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var saved = Data()
+    @AppStorage("researchIdeasShowCompleted", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var showCompleted = true
     @State private var ideas: [ResearchIdea] = []
     @State private var selection: UUID?
     @State private var busy = false
@@ -70,6 +76,7 @@ struct ResearchIdeasPane: View {
     @State private var draft = ""
     @State private var showSetup = false
     private var index: Int? { ideas.firstIndex { $0.id == selection } }
+    private var visibleIdeas: [ResearchIdea] { ResearchIdea.ordered(ideas, showCompleted: showCompleted) }
     private var hosts: [String] { Array(Set(SSHHosts.configured() + model.projects.filter(\.isRemote).map(\.host))).sorted() }
 
     private func field(_ key: WritableKeyPath<ResearchIdea, String>) -> Binding<String> {
@@ -80,6 +87,11 @@ struct ResearchIdeasPane: View {
         })
     }
     private func persist() { if let data = try? JSONEncoder().encode(ideas) { saved = data } }
+    private func deleteIdea(_ id: UUID) {
+        ideas.removeAll { $0.id == id }
+        if selection == id { selection = nil }
+        persist()
+    }
     private func addIdea() {
         let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
@@ -106,59 +118,84 @@ struct ResearchIdeasPane: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            DeskPageHeader(title: "Research ideas") { EmptyView() }
+            DeskPageHeader(title: "Research ideas") {
+                Button(showCompleted ? "Hide completed" : "Show completed", systemImage: showCompleted ? "eye.slash" : "eye") {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showCompleted.toggle()
+                        if !showCompleted, let index, ideas[index].completed == true { selection = nil }
+                    }
+                }
+                .accessibilityValue(showCompleted ? "Completed ideas visible" : "Completed ideas hidden")
+            }
             HStack(spacing: 12) {
                 Image(systemName: "plus").foregroundStyle(DeskStyle.muted)
                 TextField("Idea title…", text: $draft).textFieldStyle(.plain).lineLimit(1).onSubmit(addIdea)
                 Button("Add", action: addIdea).disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding(12).background(DeskStyle.sidebar, in: RoundedRectangle(cornerRadius: DeskRadius.card))
-            ScrollView {
-                LazyVStack(spacing: 6) {
-                    ForEach(ideas) { idea in
-                        VStack(alignment: .leading, spacing: 0) {
-                            HStack(spacing: 12) {
-                                Button {
-                                    guard let i = ideas.firstIndex(where: { $0.id == idea.id }) else { return }
-                                    ideas[i].completed = !(idea.completed ?? false); persist()
-                                } label: {
-                                    Image(systemName: idea.completed == true ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 18)).foregroundStyle(idea.completed == true ? DeskStyle.running : DeskStyle.muted)
-                                }.buttonStyle(.plain).accessibilityLabel(idea.completed == true ? "Mark incomplete" : "Mark complete")
-                                TextField("Idea title", text: titleBinding(idea.id)).textFieldStyle(.plain).lineLimit(1)
-                                    .font(DeskTypography.body).strikethrough(idea.completed == true)
-                                    .foregroundStyle(idea.completed == true ? DeskStyle.muted : DeskStyle.accent)
-                                Button { selection = selection == idea.id ? nil : idea.id } label: {
-                                    Label(idea.note.isEmpty ? "Add notes" : "Notes", systemImage: "note.text")
-                                }.help(selection == idea.id ? "Hide notes" : "Edit notes")
-                                if let projectID = idea.projectID, let project = model.projects.first(where: { $0.id == projectID }) {
-                                    Button("Open project") { model.select(project) }
+            List {
+                ForEach(visibleIdeas) { idea in
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 12) {
+                            Button {
+                                guard let i = ideas.firstIndex(where: { $0.id == idea.id }) else { return }
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    ideas[i].completed = !(idea.completed ?? false)
+                                    if !showCompleted, ideas[i].completed == true, selection == idea.id { selection = nil }
                                 }
-                                Menu {
-                                    if idea.projectID == nil || !model.projects.contains(where: { $0.id == idea.projectID }) {
-                                        Button("Create project…") { prepareProject(idea) }
-                                        Divider()
-                                    }
-                                    Button("Delete idea", role: .destructive) {
-                                        ideas.removeAll { $0.id == idea.id }; if selection == idea.id { selection = nil }; persist()
-                                    }
-                                } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                            }.padding(12)
-                            if selection == idea.id {
-                                ZStack(alignment: .topLeading) {
-                                    NotesEditor(text: field(\.note), findRequest: nil)
-                                        .frame(minHeight: 100, idealHeight: 150)
-                                        .accessibilityLabel("Notes for " + idea.title)
-                                    if idea.note.isEmpty {
-                                        Text("Add details, questions, or next steps…")
-                                            .font(.system(size: 13, design: .monospaced)).foregroundStyle(DeskStyle.muted)
-                                            .padding(.leading, 10).padding(.top, 7).allowsHitTesting(false)
-                                    }
-                                }.padding(.horizontal, 14).padding(.bottom, 14)
+                                persist()
+                            } label: {
+                                Image(systemName: idea.completed == true ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 18)).foregroundStyle(idea.completed == true ? DeskStyle.running : DeskStyle.muted)
+                            }.buttonStyle(.plain).accessibilityLabel(idea.completed == true ? "Mark incomplete" : "Mark complete")
+                            TextField("Idea title", text: titleBinding(idea.id)).textFieldStyle(.plain).lineLimit(1)
+                                .font(DeskTypography.body).strikethrough(idea.completed == true)
+                                .foregroundStyle(idea.completed == true ? DeskStyle.muted : DeskStyle.accent)
+                            Button { selection = selection == idea.id ? nil : idea.id } label: {
+                                Label(idea.note.isEmpty ? "Add notes" : "Notes", systemImage: "note.text")
+                            }.help(selection == idea.id ? "Hide notes" : "Edit notes")
+                            if let projectID = idea.projectID, let project = model.projects.first(where: { $0.id == projectID }) {
+                                Button("Open project") { model.select(project) }
                             }
-                        }.background(DeskStyle.sidebar.opacity(0.65), in: RoundedRectangle(cornerRadius: DeskRadius.card))
-                    }
+                            Menu {
+                                if idea.projectID == nil || !model.projects.contains(where: { $0.id == idea.projectID }) {
+                                    Button("Create project…") { prepareProject(idea) }
+                                    Divider()
+                                }
+                                Button("Delete idea", role: .destructive) {
+                                    deleteIdea(idea.id)
+                                }
+                            } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        }.padding(12)
+                        if selection == idea.id {
+                            ZStack(alignment: .topLeading) {
+                                NotesEditor(text: field(\.note), findRequest: nil)
+                                    .frame(minHeight: 100, idealHeight: 150)
+                                    .accessibilityLabel("Notes for " + idea.title)
+                                if idea.note.isEmpty {
+                                    Text("Add details, questions, or next steps…")
+                                        .font(.system(size: 13, design: .monospaced)).foregroundStyle(DeskStyle.muted)
+                                        .padding(.leading, 10).padding(.top, 7).allowsHitTesting(false)
+                                }
+                            }.padding(.horizontal, 14).padding(.bottom, 14)
+                        }
+                    }.background(DeskStyle.sidebar.opacity(0.65), in: RoundedRectangle(cornerRadius: DeskRadius.card))
+                        .listRowInsets(EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) { deleteIdea(idea.id) } label: {
+                                Label("Delete", systemImage: "trash")
+                            }.buttonStyle(.automatic).tint(.red)
+                        }
+                        .accessibilityAction(named: Text("Delete idea")) { deleteIdea(idea.id) }
                 }
-
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden)
+            .overlay {
+                if visibleIdeas.isEmpty {
+                    Text(ideas.isEmpty ? "Add an idea above." : "No incomplete ideas.")
+                        .font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
+                }
             }
         }.padding(24).background(DeskStyle.background).foregroundStyle(DeskStyle.accent)
             .buttonStyle(DeskButtonStyle(compact: true))

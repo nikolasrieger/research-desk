@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 @testable import ResearchDesk
 
 final class FileDownloadsTests: XCTestCase {
@@ -98,5 +99,52 @@ final class FileDownloadsTests: XCTestCase {
         try Data([1]).write(to: media!.url)
         media = nil
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+}
+
+extension FileDownloadsTests {
+    func testSharedMovieLoaderCopiesLargeFilesOutsideTextPreviewLimitAndCleansUp() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("clip with spaces.MP4")
+        FileManager.default.createFile(atPath: source.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: source)
+        try handle.truncate(atOffset: 16_000_000)
+        try handle.close()
+        let project = Project(name: "Movie", path: root.path)
+        var media: MediaPreviewFile? = try MediaPreviewFile.load(project: project, path: source.path)
+        let staged = try XCTUnwrap(media?.url)
+        XCTAssertEqual(staged.lastPathComponent, source.lastPathComponent)
+        XCTAssertEqual(try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize, 16_000_000)
+        XCTAssertNotEqual(staged, source)
+        media = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.deletingLastPathComponent().path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        let cancellation = PreviewCancellation()
+        cancellation.cancel()
+        XCTAssertThrowsError(try MediaPreviewFile.load(project: project, path: source.path, cancellation: cancellation))
+    }
+}
+
+extension FileDownloadsTests {
+    func testMP4PreviewLoadsPlayableVideoWithNativeFramework() async throws {
+        let ffmpeg = "/opt/homebrew/bin/ffmpeg"
+        guard FileManager.default.isExecutableFile(atPath: ffmpeg) else { throw XCTSkip("FFmpeg is needed to generate the silent test clip.") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("preview.mp4")
+        let (_, error, status) = Command.run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=10:d=0.3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", source.path], timeout: 15)
+        XCTAssertEqual(status, 0, error)
+        let media = try MediaPreviewFile.load(project: Project(name: "Movie", path: root.path), path: source.path)
+        let asset = AVURLAsset(url: media.url)
+        let playable = try await asset.load(.isPlayable)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let duration = try await asset.load(.duration)
+        XCTAssertTrue(playable)
+        XCTAssertEqual(tracks.count, 1)
+        XCTAssertGreaterThan(duration.seconds, 0)
+        withExtendedLifetime(media) {}
     }
 }

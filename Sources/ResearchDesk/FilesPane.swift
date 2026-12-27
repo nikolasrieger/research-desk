@@ -245,6 +245,21 @@ print(json.dumps(sorted(paths)))
 final class MediaPreviewFile: Sendable {
     let url: URL
     init(url: URL) { self.url = url }
+
+    static func load(project: Project, path: String, cancellation: PreviewCancellation? = nil) throws -> MediaPreviewFile {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("research-desk-media-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        do {
+            let media = MediaPreviewFile(url: folder.appendingPathComponent(URL(fileURLWithPath: path).lastPathComponent))
+            try FileBrowserIO.copyFile(project, path: path, to: media.url, limit: 500_000_000, cancellation: cancellation)
+            try cancellation?.check()
+            return media
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
     deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 }
 
@@ -384,18 +399,14 @@ struct FilePreview: Sendable {
         let project = self.project
         Task.detached { [weak self] in
             if FilePreview.isMovie(name) {
-                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("research-desk-media-" + UUID().uuidString)
                 do {
-                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                    let media = MediaPreviewFile(url: folder.appendingPathComponent(URL(fileURLWithPath: name).lastPathComponent))
-                    try FileBrowserIO.copyFile(project, path: path, to: media.url, limit: 500_000_000, cancellation: cancellation)
+                    let media = try MediaPreviewFile.load(project: project, path: path, cancellation: cancellation)
                     await MainActor.run {
                         guard let self, self.requestID == request else { return }
                         self.loading = false
                         self.preview = FilePreview(media: media, name: name, path: path, data: Data(), isImage: false)
                     }
                 } catch {
-                    try? FileManager.default.removeItem(at: folder)
                     let message = error.localizedDescription
                     await MainActor.run {
                         guard let self, self.requestID == request else { return }
@@ -622,6 +633,7 @@ struct FilesPane: View {
                         DeskSegmented(selection: $browser.renderMarkdown, options: [.init(value: true, title: "Preview"), .init(value: false, title: "Source")])
                             .frame(width: 170)
                     }
+                    OpenPreviewWindowButton(project: browser.project, path: preview.path)
                     FileCopyButton(project: browser.project, path: preview.path)
                     Button { browser.download(path: preview.path) } label: { Label("Download", systemImage: "arrow.down.to.line") }
                         .buttonStyle(DeskButtonStyle()).disabled(browser.downloading)
@@ -682,16 +694,42 @@ struct DeskAnimatedImage: NSViewRepresentable {
     static func dismantleNSView(_ view: NSImageView, coordinator: ()) { view.animates = false; view.image = nil }
 }
 
-struct DeskMoviePlayer: View {
+/// Use AppKit directly: the SwiftUI VideoPlayer overlay can abort while creating
+/// its generic view metadata on some macOS/Swift runtime combinations.
+struct DeskMoviePlayer: NSViewRepresentable {
     let media: MediaPreviewFile
-    @State private var player: AVPlayer
-    init(media: MediaPreviewFile) {
-        self.media = media
-        _player = State(initialValue: AVPlayer(url: media.url))
+
+    final class Coordinator {
+        var media: MediaPreviewFile?
     }
-    var body: some View {
-        VideoPlayer(player: player)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onDisappear { player.pause() }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = true
+        view.allowsPictureInPicturePlayback = true
+        view.videoGravity = .resizeAspect
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .vertical)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        guard context.coordinator.media?.url != media.url else { return }
+        view.player?.pause()
+        view.player = nil
+        context.coordinator.media = media
+        view.player = AVPlayer(url: media.url)
+    }
+
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: Coordinator) {
+        view.player?.pause()
+        view.player?.replaceCurrentItem(with: nil)
+        view.player = nil
+        coordinator.media = nil
     }
 }

@@ -344,6 +344,8 @@ struct NotesEditor: NSViewRepresentable {
     var insertion: Binding<NoteImageInsertion?> = .constant(nil)
 
     var scrollStorageKey: String?
+    var isEditable = true
+    var accessibilityLabel = "Project notes Markdown"
     var comments: [NoteComment] = []
     var activeComment: UUID?
     var commentJump: NoteCommentJump?
@@ -372,7 +374,7 @@ struct NotesEditor: NSViewRepresentable {
             editor.openComment = { id in context.coordinator.parent.selectComment(id) }
         }
         context.coordinator.scrollState = scrollStorageKey.map { NoteEditorScrollState(scroll: scroll, key: $0) }
-        editor.setAccessibilityLabel("Project notes Markdown")
+        editor.setAccessibilityLabel(accessibilityLabel)
         return scroll
     }
 
@@ -380,6 +382,8 @@ struct NotesEditor: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         guard let editor = scroll.documentView as? NSTextView else { return }
+        editor.isEditable = isEditable
+        editor.setAccessibilityLabel(accessibilityLabel)
         if editor.string != text { editor.string = text }
         if let editor = editor as? CommentTextView { editor.comments = comments }
         editor.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: (text as NSString).length))

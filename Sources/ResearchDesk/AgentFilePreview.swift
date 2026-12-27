@@ -201,9 +201,11 @@ struct AgentFilePreviewContent: View {
     let project: Project
     let path: String
     let openLink: (URL) -> OpenURLAction.Result
+    var allowsNewWindow = true
     @State private var content: PreviewContent?
     @State private var html: ArtifactHTMLFile?
     @State private var pdf: PDFDocument?
+    @State private var media: MediaPreviewFile?
     @State private var error = ""
     @State private var webError = ""
     @State private var loading = true
@@ -215,6 +217,7 @@ struct AgentFilePreviewContent: View {
             HStack {
                 Text(URL(fileURLWithPath: path).lastPathComponent).font(.caption).lineLimit(1).help(path)
                 Spacer()
+                if allowsNewWindow { OpenPreviewWindowButton(project: project, path: path) }
                 FileCopyButton(project: previewProject, path: path)
                 Button { revision += 1 } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(DeskButtonStyle(compact: true))
             }.padding(.bottom, 10)
@@ -224,6 +227,8 @@ struct AgentFilePreviewContent: View {
                 HostedArtifactWebView(url: html?.url ?? URL(fileURLWithPath: path), reload: revision, error: $webError,
                     readAccessRoot: html?.root ?? URL(fileURLWithPath: previewProject.path))
                 if !webError.isEmpty { DeskErrorBanner(message: webError, title: "Preview could not load", onDismiss: { webError = "" }) }
+            } else if let media {
+                DeskMoviePlayer(media: media).id(media.url)
             } else if let pdf {
                 PDFDocumentView(document: pdf)
             } else if let image = content?.image {
@@ -238,12 +243,12 @@ struct AgentFilePreviewContent: View {
             } else { ContentUnavailableView("Preview unavailable", systemImage: "doc") }
         }
         .task(id: path + String(revision)) {
-            loading = true; error = ""; webError = ""; content = nil; html = nil; pdf = nil
+            loading = true; error = ""; webError = ""; content = nil; html = nil; pdf = nil; media = nil
             let cancellation = PreviewCancellation()
             let force = revision > 0
             let project = previewProject
             let result = await withTaskCancellationHandler {
-                await Task.detached { () -> Result<(PreviewContent?, ArtifactHTMLFile?, Data?), Error> in
+                await Task.detached { () -> Result<(PreviewContent?, ArtifactHTMLFile?, Data?, MediaPreviewFile?), Error> in
                 Result {
                     var path = path
                     var project = project
@@ -257,15 +262,18 @@ struct AgentFilePreviewContent: View {
                         path = expanded
                         project.path = URL(fileURLWithPath: path).deletingLastPathComponent().path
                     }
+                    if FilePreview.isMovie(path) {
+                        return (nil, nil, nil, try MediaPreviewFile.load(project: project, path: path, cancellation: cancellation))
+                    }
                     if ["html", "htm"].contains(URL(fileURLWithPath: path).pathExtension.lowercased()) {
-                        if project.isRemote { return (nil, try ArtifactHTML.snapshot(project: project, path: path, force: force, cancellation: cancellation), nil) }
+                        if project.isRemote { return (nil, try ArtifactHTML.snapshot(project: project, path: path, force: force, cancellation: cancellation), nil, nil) }
                         guard FileManager.default.isReadableFile(atPath: path) else { throw ResearchError.message("File could not be read: " + path) }
-                        return (nil, nil, nil)
+                        return (nil, nil, nil, nil)
                     }
                     let (data, failure) = Command.fileData(project, path: path, cancellation: cancellation)
                     guard let data else { throw ResearchError.message(failure) }
-                    if URL(fileURLWithPath: path).pathExtension.lowercased() == "pdf" { return (nil, nil, data) }
-                    return (PreviewContent(data: data, extension: URL(fileURLWithPath: path).pathExtension.lowercased()), nil, nil)
+                    if URL(fileURLWithPath: path).pathExtension.lowercased() == "pdf" { return (nil, nil, data, nil) }
+                    return (PreviewContent(data: data, extension: URL(fileURLWithPath: path).pathExtension.lowercased()), nil, nil, nil)
                 }
                 }.value
             } onCancel: { cancellation.cancel() }
@@ -273,7 +281,7 @@ struct AgentFilePreviewContent: View {
             loading = false
             switch result {
             case .success(let value):
-                content = value.0; html = value.1
+                content = value.0; html = value.1; media = value.3
                 if let data = value.2 {
                     pdf = PDFDocument(data: data)
                     if pdf == nil { error = "This file is not a readable PDF." }

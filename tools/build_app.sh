@@ -16,6 +16,8 @@ cp "$app/Contents/Info.plist" "$stage/Contents/Info.plist"
 codesign --force --sign - "$stage"
 codesign --verify "$stage"
 ditto "$stage" "$app"
+# Seal the installed bundle too: ditto can retain resources from older releases.
+codesign --force --sign - "$app"
 codesign --verify "$app"
 # Remove obsolete packaged copies; workspace data and preferences are retained.
 rm -rf "dist/Research Desk.app" "dist/ResearchDeskDebug.app"
