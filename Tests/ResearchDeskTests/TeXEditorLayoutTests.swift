@@ -5,6 +5,62 @@ import PDFKit
 @testable import ResearchDesk
 
 final class TeXEditorLayoutTests: XCTestCase {
+    func testSourceLineOffsetsIncludeEmptyLinesAndUnicode() {
+        XCTAssertEqual(SourceLineNumbers.starts(in: ""), [0])
+        XCTAssertEqual(SourceLineNumbers.starts(in: "a\n\nb\n"), [0, 2, 3, 5])
+        XCTAssertEqual(SourceLineNumbers.starts(in: "🦔\r\ntex\r\n"), [0, 4, 9])
+        XCTAssertEqual(SourceLineNumbers.starts(in: "a long line without a newline"), [0])
+    }
+
+    @MainActor
+    func testLineNumbersClipExpandedDirtyRectWhenScrolled() throws {
+        let scroll = NSTextView.scrollableTextView()
+        let editor = try XCTUnwrap(scroll.documentView as? NSTextView)
+        editor.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        editor.string = (1...200).map { "Line \($0)" }.joined(separator: "\n")
+        let ruler = SourceLineNumberRuler(scrollView: scroll, editor: editor)
+        scroll.verticalRulerView = ruler
+        scroll.hasVerticalRuler = true
+        scroll.rulersVisible = true
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        defer { window.close() }
+        scroll.layoutSubtreeIfNeeded()
+        editor.layoutManager?.ensureLayout(for: editor.textContainer!)
+        for offset in [CGFloat(0), 400, 900] {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: offset))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            ruler.refresh()
+            let margin: CGFloat = 40
+            let size = NSSize(width: ruler.bounds.width, height: ruler.bounds.height + margin * 2)
+            let image = NSImage(size: size)
+            image.lockFocus()
+            NSColor.clear.setFill()
+            NSRect(origin: .zero, size: size).fill(using: .copy)
+            let transform = NSAffineTransform()
+            transform.translateX(by: 0, yBy: margin)
+            transform.concat()
+            // Deliberately request painting above and below the ruler bounds.
+            ruler.drawHashMarksAndLabels(in: ruler.bounds.insetBy(dx: 0, dy: -margin))
+            image.unlockFocus()
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+            let scale = CGFloat(bitmap.pixelsHigh) / size.height
+            let edge = Int(margin * scale) - 1
+            var insidePixels = 0
+            var outsidePixels = 0
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.01 {
+                    if y < edge || y >= bitmap.pixelsHigh - edge { outsidePixels += 1 }
+                    else { insidePixels += 1 }
+                }
+            }
+            XCTAssertGreaterThan(insidePixels, 0, "Line numbers must still render")
+            XCTAssertEqual(outsidePixels, 0, "Line numbers must not escape the gutter at scroll offset \(offset)")
+        }
+    }
+
     @MainActor
     func testOptionalPanelsFitProjectPane() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -49,7 +105,6 @@ final class TeXEditorLayoutTests: XCTestCase {
         for width in [600, 1000] {
             window.setContentSize(NSSize(width: width, height: 600))
             for panel in ["source", "pdf", "comments", "find"] {
-                model.previewVisible = panel == "pdf"
                 model.commentsVisible = panel == "comments"
                 model.showFind = panel == "find"
                 if panel == "find" {
@@ -62,8 +117,11 @@ final class TeXEditorLayoutTests: XCTestCase {
                 for _ in 0..<4 { hosting.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
                 let editor = try XCTUnwrap(findEditor(in: hosting))
                 let scroll = try XCTUnwrap(editor.enclosingScrollView)
+                XCTAssertTrue(scroll.rulersVisible)
+                XCTAssertTrue(scroll.verticalRulerView is SourceLineNumberRuler)
                 let rect = scroll.convert(scroll.bounds, to: hosting)
                 XCTAssertGreaterThanOrEqual(rect.width, CGFloat(width) * 0.45, "Source must retain readable width with \(panel)")
+                XCTAssertNotNil(findPDF(in: hosting), "PDF preview must remain present with \(panel)")
                 XCTAssertGreaterThanOrEqual(rect.minX, -1)
                 XCTAssertLessThanOrEqual(rect.maxX, hosting.bounds.width + 1)
                 XCTAssertEqual(hosting.bounds.width, CGFloat(width), accuracy: 1)
@@ -121,6 +179,8 @@ final class TeXEditorLayoutTests: XCTestCase {
         model.sendFind(.replaceAll)
         try await settle()
         XCTAssertEqual(model.text, "🦔 coffee and coffee")
+        let ruler = try XCTUnwrap(editor.enclosingScrollView?.verticalRulerView as? SourceLineNumberRuler)
+        XCTAssertEqual(ruler.lineStarts, [0])
         XCTAssertTrue(NoteSearch.ranges(in: model.text, query: "tea").isEmpty)
         let saved = await model.saveSource()
         XCTAssertTrue(saved)
@@ -129,6 +189,11 @@ final class TeXEditorLayoutTests: XCTestCase {
         // Reopening must not replay the last replacement request on another file.
         try model.load(file)
         XCTAssertNil(model.findRequest)
+    }
+
+    @MainActor private func findPDF(in view: NSView) -> PDFView? {
+        if let pdf = view as? PDFView { return pdf }
+        return view.subviews.lazy.compactMap { self.findPDF(in: $0) }.first
     }
 
     @MainActor private func findEditor(in view: NSView) -> CommentTextView? {

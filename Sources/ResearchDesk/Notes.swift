@@ -345,6 +345,7 @@ struct NotesEditor: NSViewRepresentable {
 
     var scrollStorageKey: String?
     var isEditable = true
+    var showsLineNumbers = false
     var accessibilityLabel = "Project notes Markdown"
     var comments: [NoteComment] = []
     var activeComment: UUID?
@@ -369,6 +370,13 @@ struct NotesEditor: NSViewRepresentable {
         editor.textContainerInset = NSSize(width: 5, height: 7)
         editor.string = text
         editor.delegate = context.coordinator
+        if showsLineNumbers {
+            scroll.wantsLayer = true
+            scroll.layer?.masksToBounds = true
+            scroll.verticalRulerView = SourceLineNumberRuler(scrollView: scroll, editor: editor)
+            scroll.hasVerticalRuler = true
+            scroll.rulersVisible = true
+        }
         if let editor = editor as? CommentTextView {
             editor.addComment = { range in context.coordinator.parent.addComment(range) }
             editor.openComment = { id in context.coordinator.parent.selectComment(id) }
@@ -385,6 +393,7 @@ struct NotesEditor: NSViewRepresentable {
         editor.isEditable = isEditable
         editor.setAccessibilityLabel(accessibilityLabel)
         if editor.string != text { editor.string = text }
+        (scroll.verticalRulerView as? SourceLineNumberRuler)?.refresh()
         if let editor = editor as? CommentTextView { editor.comments = comments }
         editor.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: (text as NSString).length))
         for comment in comments where !comment.resolved {

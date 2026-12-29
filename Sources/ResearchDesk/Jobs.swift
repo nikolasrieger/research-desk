@@ -146,7 +146,10 @@ struct RunningJobsOverview: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Circle().fill(runningJobs.isEmpty ? DeskStyle.muted.opacity(0.5) : DeskStyle.running.opacity(0.8)).frame(width: 5, height: 5)
-                Text("Running jobs").font(.system(size: 13, weight: .semibold)).foregroundStyle(DeskStyle.accent).accessibilityAddTraits(.isHeader)
+                Text("Running jobs").font(.system(size: 13, weight: .medium)).foregroundStyle(DeskStyle.accent).accessibilityAddTraits(.isHeader)
+                Text(runningJobs.count.formatted()).font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(DeskStyle.muted).padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Color.white.opacity(0.04), in: Capsule())
                 Spacer()
                 Button {
                     Task { await model.refresh(hosts: hosts, token: token, force: true) }
@@ -169,8 +172,7 @@ struct RunningJobsOverview: View {
         .sheet(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
             if let selection {
                 detail(selection.job, host: selection.host)
-                    .frame(minWidth: 600, minHeight: 480)
-                    .padding(16)
+                    .frame(minWidth: 620, idealWidth: 680, minHeight: 500, idealHeight: 560)
             }
         }
         .task(id: JobsPollingKey(hosts: hosts, active: scenePhase == .active)) {
@@ -210,8 +212,8 @@ struct RunningJobsOverview: View {
     }
     private var runningJobList: some View {
         let rows = runningJobs
-        let bodyHeight = CGFloat(rows.isEmpty ? 56 : rows.count * 54)
-        let availableHeight = max(54, viewportHeight - listTop - footerSpace - 44)
+        let bodyHeight = CGFloat(rows.isEmpty ? 56 : rows.count * 64)
+        let availableHeight = max(64, viewportHeight - listTop - footerSpace - 44)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if rows.isEmpty && !model.refreshing {
@@ -220,9 +222,9 @@ struct RunningJobsOverview: View {
                 }
                 ForEach(rows) { row in
                     MinimalJobRow(job: row.job, projectName: row.projectName) { selected = row.id }
-                        .frame(height: 54)
+                        .frame(height: 64)
                         .overlay(alignment: .top) {
-                            if row.id != rows.first?.id { Divider().padding(.leading, 16) }
+                            if row.id != rows.first?.id { Rectangle().fill(DeskStyle.edge.opacity(0.5)).frame(height: 0.5).padding(.horizontal, 18) }
                         }
                 }
             }
@@ -237,37 +239,9 @@ struct RunningJobsOverview: View {
     }
 
     private func detail(_ job: DeskJob, host: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(job.name).font(.headline)
-                Spacer()
-                Button { selected = nil } label: { Image(systemName: "xmark") }.buttonStyle(DeskButtonStyle(compact: true))
-            }
-            Text(job.message ?? job.status).font(.caption).foregroundStyle(DeskStyle.muted).textSelection(.enabled)
-            DisclosureGroup("Details") {
-                VStack(alignment: .leading, spacing: 7) {
-                    if let command = job.command { Text(command).font(.caption.monospaced()).textSelection(.enabled) }
-                    if let scheduled = job.scheduled { Text("Scheduled · " + Date(timeIntervalSince1970: scheduled).formatted()) }
-                    if let started = job.started { Text("Started · " + Date(timeIntervalSince1970: started).formatted()) }
-                    if let ended = job.ended { Text("Ended · " + Date(timeIntervalSince1970: ended).formatted()) }
-                    if let code = job.exitCode { Text("Exit · \(code)") }
-                    if let conversation = job.conversation { Text("Conversation · " + conversation).textSelection(.enabled) }
-                }.font(.caption).foregroundStyle(DeskStyle.muted).padding(.vertical, 8)
-            }.font(.caption).foregroundStyle(DeskStyle.muted)
-            Divider()
-            HStack {
-                Text("Log · latest 64 KB").font(.caption)
-                Spacer()
-                if loadingLog { ProgressView().controlSize(.small) }
-            }
-            if let path = job.log { Text(path).font(.caption).foregroundStyle(DeskStyle.muted).textSelection(.enabled) }
-            if !logError.isEmpty { Text(logError).font(.caption).foregroundStyle(DeskStyle.highlight) }
-            ScrollView([.vertical, .horizontal]) {
-                Text(job.log == nil ? "No log path registered" : log.isEmpty ? "No output yet" : log)
-                    .font(DeskTypography.codeSmall).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: .infinity)
-        }.padding(14).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+        JobDetailView(job: job, host: host, log: log, logError: logError, loadingLog: loadingLog) { selected = nil }
     }
+
 }
 
 private struct MinimalJobRow: View {
@@ -278,21 +252,22 @@ private struct MinimalJobRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 12) {
+                Circle().fill(DeskStyle.running.opacity(0.85)).frame(width: 5, height: 5)
+                VStack(alignment: .leading, spacing: 6) {
                     Text(job.name).font(DeskTypography.controlLabel).foregroundStyle(DeskStyle.accent).lineLimit(1)
                     Text(projectName).font(DeskTypography.caption).foregroundStyle(DeskStyle.muted).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(JobsModel.duration(job.elapsed(now: context.date)))
-                        .font(DeskTypography.code).monospacedDigit().foregroundStyle(DeskStyle.accent)
-                        .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(DeskStyle.raised, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+                        .font(.system(size: 12, weight: .regular, design: .monospaced)).monospacedDigit().foregroundStyle(DeskStyle.accent.opacity(0.85))
                 }
+                Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(DeskStyle.muted.opacity(hovered ? 1 : 0.35)).padding(.leading, 6)
             }
-            .padding(.horizontal, 16).padding(.vertical, 11)
-            .background(hovered ? DeskStyle.surface : Color.clear)
+            .padding(.horizontal, 18).frame(maxHeight: .infinity)
+            .background(hovered ? Color.white.opacity(0.035) : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -367,8 +342,7 @@ struct JobsPane: View {
         .sheet(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
             if let selection {
                 detail(selection.job, host: selection.host)
-                    .frame(minWidth: 600, minHeight: 480)
-                    .padding(16)
+                    .frame(minWidth: 620, idealWidth: 680, minHeight: 500, idealHeight: 560)
             }
         }
         .task(id: JobsPollingKey(hosts: hosts, selection: project.path, active: scenePhase == .active)) {
@@ -448,37 +422,9 @@ struct JobsPane: View {
         }
     }
     private func detail(_ job: DeskJob, host: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(job.name).font(.headline)
-                Spacer()
-                Button { selected = nil } label: { Image(systemName: "xmark") }.buttonStyle(DeskButtonStyle(compact: true))
-            }
-            Text(job.message ?? job.status).font(.caption).foregroundStyle(DeskStyle.muted).textSelection(.enabled)
-            DisclosureGroup("Details") {
-                VStack(alignment: .leading, spacing: 7) {
-                    if let command = job.command { Text(command).font(.caption.monospaced()).textSelection(.enabled) }
-                    if let scheduled = job.scheduled { Text("Scheduled · " + Date(timeIntervalSince1970: scheduled).formatted()) }
-                    if let started = job.started { Text("Started · " + Date(timeIntervalSince1970: started).formatted()) }
-                    if let ended = job.ended { Text("Ended · " + Date(timeIntervalSince1970: ended).formatted()) }
-                    if let code = job.exitCode { Text("Exit · \(code)") }
-                    if let conversation = job.conversation { Text("Conversation · " + conversation).textSelection(.enabled) }
-                }.font(.caption).foregroundStyle(DeskStyle.muted).padding(.vertical, 8)
-            }.font(.caption).foregroundStyle(DeskStyle.muted)
-            Divider()
-            HStack {
-                Text("Log · latest 64 KB").font(.caption)
-                Spacer()
-                if loadingLog { ProgressView().controlSize(.small) }
-            }
-            if let path = job.log { Text(path).font(.caption).foregroundStyle(DeskStyle.muted).textSelection(.enabled) }
-            if !logError.isEmpty { Text(logError).font(.caption).foregroundStyle(DeskStyle.highlight) }
-            ScrollView([.vertical, .horizontal]) {
-                Text(job.log == nil ? "No log path registered" : log.isEmpty ? "No output yet" : log)
-                    .font(DeskTypography.codeSmall).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: .infinity)
-        }.padding(14).background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.control))
+        JobDetailView(job: job, host: host, log: log, logError: logError, loadingLog: loadingLog) { selected = nil }
     }
+
 }
 
 private struct ProjectJobRow: View {
@@ -538,4 +484,65 @@ Use kind="slurm" and schedulerID="<job ID or individual array task ID>" instead 
 
 For ordinary shell jobs, a shell wrapper may write an exit file after the command finishes: {"exitCode":0,"ended":<Unix seconds>}. Add exitFile="<absolute exit JSON path>" to the job record. Research Desk will read it to resolve the outcome. Capture the actual command's exit code, not the wrapper's final echo/write command. Without an exit file, an absent PID is shown as unknown, never as successful. Job records must use absolute paths, stable IDs matching their filename, atomic writes (temporary file + rename), and must not exceed 64 KB. Do not place credentials in job metadata or logs.
 """#
+}
+
+/// Shared job sheet keeps statistics and project jobs visually consistent.
+private struct JobDetailView: View {
+    let job: DeskJob
+    let host: String
+    let log: String
+    let logError: String
+    let loadingLog: Bool
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            DeskSheetHeader(title: job.name, dismiss: dismiss) { EmptyView() }
+            HStack(spacing: 7) {
+                Circle().fill(job.status == "running" ? DeskStyle.running : DeskStyle.muted).frame(width: 5, height: 5)
+                Text(job.status.capitalized)
+                Text("·")
+                Text(URL(fileURLWithPath: job.project).lastPathComponent + " · " + (host.isEmpty ? "Local" : host))
+                    .lineLimit(1).truncationMode(.middle)
+            }.font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+            HStack(alignment: .top, spacing: 32) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Elapsed").font(.system(size: 10)).foregroundStyle(DeskStyle.muted)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(JobsModel.duration(job.elapsed(now: context.date)))
+                            .font(.system(size: 20, weight: .regular, design: .monospaced)).monospacedDigit().foregroundStyle(DeskStyle.accent)
+                    }
+                }
+                if let started = job.started {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("Started").font(.system(size: 10)).foregroundStyle(DeskStyle.muted)
+                        Text(Date(timeIntervalSince1970: started).formatted(date: .abbreviated, time: .shortened))
+                            .font(.system(size: 12)).foregroundStyle(DeskStyle.accent)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text("Output").font(.system(size: 12, weight: .medium)).foregroundStyle(DeskStyle.accent)
+                    Text("Latest 64 KB").font(.system(size: 10)).foregroundStyle(DeskStyle.muted)
+                    Spacer()
+                    if loadingLog { ProgressView().controlSize(.mini) }
+                    if !log.isEmpty { DeskCopyButton(text: log, hint: "Copy output", accessibilityName: "Copy job output").buttonStyle(.plain) }
+                }
+                if let path = job.log {
+                    Text(path).font(.system(size: 10, design: .monospaced)).foregroundStyle(DeskStyle.muted)
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(path)
+                }
+                if !logError.isEmpty { Text(logError).font(.caption).foregroundStyle(DeskStyle.highlight) }
+                ScrollView([.vertical, .horizontal]) {
+                    Text(job.log == nil ? "No log path registered" : log.isEmpty ? "Waiting for output…" : log)
+                        .font(DeskTypography.codeSmall).foregroundStyle(log.isEmpty ? DeskStyle.muted : DeskStyle.accent)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(DeskStyle.background, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskStyle.edge.opacity(0.6), lineWidth: 0.5) }
+            }.frame(maxHeight: .infinity)
+        }.padding(24).background(DeskStyle.surface)
+    }
 }

@@ -214,7 +214,32 @@ extension TeXEditorTests {
     }
 
     @MainActor
-    func testSSHDocumentCompilesDraftLocallyWithoutWritingToServer() async throws {
+    func testCompileStopsWhenAutosaveConflictsWithDiskChanges() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("paper.tex")
+        try "Original".write(to: file, atomically: true, encoding: .utf8)
+        let domain = "ResearchDesk.TeXAutosaveTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let model = TeXEditorModel(defaults: defaults)
+        try model.load(file)
+        model.setText("My draft")
+        try "Changed on disk".write(to: file, atomically: true, encoding: .utf8)
+        model.compile()
+        let deadline = Date().addingTimeInterval(5)
+        while model.compiling && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(model.compiling)
+        XCTAssertNil(model.document)
+        XCTAssertTrue(model.dirty)
+        XCTAssertEqual(model.text, "My draft")
+        XCTAssertTrue(model.log.contains("file changed on disk"), model.log)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "Changed on disk")
+    }
+
+    @MainActor
+    func testSSHDocumentAutosavesBeforeCompilingLocally() async throws {
         guard TeXCompiler.executable(in: ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"]) != nil else {
             throw XCTSkip("A local TeX installation is required for this integration test.")
         }
@@ -239,10 +264,9 @@ extension TeXEditorTests {
         XCTAssertNotNil(model.document, model.log)
         XCTAssertTrue(model.document?.string?.contains("Edited on MacBook.") == true, model.log)
         XCTAssertTrue(model.document?.string?.contains("Included result.") == true, model.log)
-        XCTAssertTrue(model.previewVisible)
-        XCTAssertTrue(model.dirty, "Compile must not silently save a draft to SSH.")
-        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), original)
-        XCTAssertEqual(transport.scripts, [TeXRemoteIO.readScript, TeXRemoteIO.snapshotScript], "Only read/snapshot file operations may run remotely; LaTeX must run locally.")
+        XCTAssertFalse(model.dirty)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), model.text)
+        XCTAssertEqual(transport.scripts, [TeXRemoteIO.readScript, TeXRemoteIO.writeScript, TeXRemoteIO.snapshotScript], "Save must finish before snapshotting; LaTeX must run locally.")
     }
 }
 

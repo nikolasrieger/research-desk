@@ -42,7 +42,6 @@ struct ContinuousConversationView: View {
     @ObservedObject var session: BriefAgentModel
     @State private var reading = ConversationReadingState()
     @State private var frames: [UUID: CGRect] = [:]
-    @State private var measuredHeights: [UUID: CGFloat] = [:]
     private static let contentID = UUID(uuidString: "D8A13E5D-490B-4914-8DE5-40E0C185A1A1")!
     @State private var restoring = true
     @State private var markedRead = false
@@ -53,7 +52,8 @@ struct ContinuousConversationView: View {
             ScrollViewReader { proxy in
                 HStack(spacing: 0) {
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
+                        // Measure every reply so minimap positions do not depend on which rows are visible.
+                        VStack(alignment: .leading, spacing: 0) {
                             ForEach(session.replies) { reply in
                                 VStack(alignment: .leading, spacing: 0) {
                                     if reading.firstUnread == reply.id {
@@ -80,7 +80,6 @@ struct ContinuousConversationView: View {
                     .coordinateSpace(name: "conversation")
                     .onPreferenceChange(ConversationFrames.self) { newFrames in
                         frames = newFrames
-                        for (id, frame) in newFrames where id != Self.contentID { measuredHeights[id] = frame.height }
                         let ids = session.replies.map(\.id)
                         if reading.replyIDs != ids {
                             if reading.update(ids) { jumpToTail(proxy) }
@@ -173,18 +172,19 @@ struct ContinuousConversationView: View {
         GeometryReader { geometry in
             let top = frames[Self.contentID]?.minY ?? 0
             let bottom = frames[Self.contentID]?.maxY ?? geometry.size.height
-            let estimatedPositions = minimapPositions
             let total = max(1, bottom - top)
             let track = max(1, geometry.size.height - 32)
             let viewportHeight = min(track, max(8, geometry.size.height / total * track))
+            let scrollRange = max(0, total - geometry.size.height)
+            let progress = scrollRange > 0 ? min(1, max(0, -top / scrollRange)) : 0
             ZStack(alignment: .top) {
                 RoundedRectangle(cornerRadius: 5)
                     .fill(DeskStyle.accent.opacity(0.08))
                     .frame(width: 22, height: viewportHeight)
-                    .offset(y: 16 + min(track - viewportHeight, max(0, -top / total * track)))
+                    .offset(y: 16 + progress * (track - viewportHeight))
                 ForEach(Array(session.replies.enumerated()), id: \.element.id) { index, reply in
                     let visible = frames[reply.id].map { $0.maxY > 0 && $0.minY < geometry.size.height } ?? false
-                    let position = frames[reply.id].map { ($0.minY - top) / total } ?? estimatedPositions[reply.id] ?? 0
+                    let position = frames[reply.id].map { min(1, max(0, ($0.minY - top) / total)) } ?? 0
                     let unread = reading.firstUnread.flatMap { reading.replyIDs.firstIndex(of: $0) }.map { index >= $0 } ?? false
                     Button { proxy.scrollTo(reply.id, anchor: .top) } label: {
                         RoundedRectangle(cornerRadius: 2)
@@ -201,18 +201,6 @@ struct ContinuousConversationView: View {
             }.frame(maxWidth: .infinity)
 
         }.frame(width: 28).accessibilityElement(children: .contain).accessibilityLabel("Conversation minimap")
-    }
-
-    private var minimapPositions: [UUID: CGFloat] {
-        let average = measuredHeights.isEmpty ? 400 : measuredHeights.values.reduce(0, +) / CGFloat(measuredHeights.count)
-        let total = max(1, session.replies.reduce(CGFloat.zero) { $0 + (measuredHeights[$1.id] ?? average) })
-        var offset: CGFloat = 0
-        var positions: [UUID: CGFloat] = [:]
-        for reply in session.replies {
-            positions[reply.id] = offset / total
-            offset += measuredHeights[reply.id] ?? average
-        }
-        return positions
     }
 
     private func jumpToTail(_ proxy: ScrollViewProxy) {

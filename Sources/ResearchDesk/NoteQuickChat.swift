@@ -1,14 +1,16 @@
 import SwiftUI
 
-/// One ephemeral question. It never joins a project conversation or edits the note.
+/// One ephemeral text-only question shared by note and conversation popups.
 @MainActor final class NoteQuickChat: ObservableObject {
     @Published var question = ""
     @Published private(set) var answer = ""
     @Published private(set) var error = ""
     @Published private(set) var running = false
+    @Published private(set) var tokenUsage: QuickChatTokenUsage?
     private var connection: BriefTransport?
     private var task: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
+    private var promptDirectory: URL?
 
     static func prompt(quote: String, question: String) throws -> String {
         guard quote.utf8.count <= 100_000 else { throw ResearchError.message("Select a shorter passage (up to 100 KB).") }
@@ -26,10 +28,23 @@ import SwiftUI
         error = ""
         do {
             let prompt = try Self.prompt(quote: quote, question: question)
+            ask(prompt: prompt, executable: executable)
+        } catch { self.error = error.localizedDescription }
+    }
+    func ask(request: ConversationSideQuestionRequest, executable: String? = nil) {
+        ask(prompt: request.message, systemPrompt: request.systemPrompt, executable: executable)
+    }
+
+    func ask(prompt: String, systemPrompt: String? = nil, executable: String? = nil) {
+        guard !running, answer.isEmpty else { return }
+        error = ""
+        tokenUsage = nil
+        do {
+            let file = try systemPrompt.map { try createPromptFile($0) }
             let connection = BriefTransport()
-            let project = Project(name: "Note question", path: FileManager.default.temporaryDirectory.path)
+            let project = Project(name: "Side question", path: FileManager.default.temporaryDirectory.path)
             let events = try connection.run(project: project, executable: executable ?? AgentLocator.executable("claude"),
-                                            sessionID: UUID().uuidString, resume: false, model: "haiku", textOnly: true)
+                                            sessionID: UUID().uuidString, resume: false, model: "haiku", textOnly: true, systemPromptFile: file)
             self.connection = connection
             running = true
             connection.send(["type": "user", "message": ["role": "user", "content": prompt]])
@@ -45,6 +60,7 @@ import SwiftUI
                     switch event {
                     case .decoded(let decoded):
                         let event = decoded.value
+                        if let usage = QuickChatTokenUsage.reported(by: event) { self.tokenUsage = usage }
                         guard event["type"] as? String == "result" else { continue }
                         if event["is_error"] as? Bool == true || (event["subtype"] as? String)?.hasPrefix("error") == true {
                             self.fail((event["errors"] as? [String])?.joined(separator: "\n") ?? event["result"] as? String ?? "Could not get an answer.")
@@ -61,8 +77,19 @@ import SwiftUI
                     }
                 }
             }
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription; cancel() }
     }
+
+    private func createPromptFile(_ prompt: String) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ResearchDesk-SideQuestion-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        promptDirectory = folder
+        let file = folder.appendingPathComponent("context.txt")
+        try Data(prompt.utf8).write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return file
+    }
+
     private func fail(_ message: String) {
         error = message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Could not get an answer. Try again." : message
         cancel()
@@ -72,6 +99,8 @@ import SwiftUI
         task?.cancel(); task = nil
         connection?.stop(); connection = nil
         running = false
+        if let promptDirectory { try? FileManager.default.removeItem(at: promptDirectory) }
+        promptDirectory = nil
     }
 }
 

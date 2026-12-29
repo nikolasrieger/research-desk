@@ -34,10 +34,10 @@ struct CodexSessionState {
 }
 
 enum CodexHistory {
-    static func read(_ project: Project, id: String) -> Result<[BriefHistory.Record], Error> {
+    static func read(_ project: Project, id: String, full: Bool = false) -> Result<[BriefHistory.Record], Error> {
         guard !id.isEmpty, id.utf8.count < 256, id.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else { return .failure(ResearchError.message("Invalid Codex session ID.")) }
-        let command = "python3 -c " + Command.shellQuote(script) + " " + Command.shellQuote(id)
-        let result = project.isRemote ? Command.ssh(project.host, command, maxOutput: 8_000_000, timeout: 30) : Command.run("/bin/zsh", ["-c", command], timeout: 30, maxOutput: 8_000_000)
+        let command = "python3 -c " + Command.shellQuote(script) + " " + Command.shellQuote(id) + (full ? " --full" : "")
+        let result = project.isRemote ? Command.ssh(project.host, command, maxOutput: full ? 64_000_000 : 8_000_000, timeout: 30) : Command.run("/bin/zsh", ["-c", command], timeout: 30, maxOutput: full ? 64_000_000 : 8_000_000)
         guard result.2 == 0 else { return .failure(ResearchError.message("Could not load Codex conversation. " + result.1)) }
         do { return .success(try JSONDecoder().decode([BriefHistory.Record].self, from: Data(result.0.utf8))) }
         catch { return .failure(error) }
@@ -66,6 +66,7 @@ for path in glob.glob(os.path.join(codex_root, 'sessions', '*', '*', '*', '*.jso
 """#
     static let script = #"""
 import os, glob, sys, json
+full = '--full' in sys.argv[2:]
 root = os.environ.get('CODEX_HOME', os.path.expanduser('~/.codex'))
 files = glob.glob(os.path.join(root, 'sessions', '*', '*', '*', '*'+sys.argv[1]+'.jsonl'))
 if not files: sys.exit('Codex transcript is not available on this machine.')
@@ -76,7 +77,7 @@ def flush(complete=False, message=None):
     global instruction, final, fallback, partial, phased, active, saw_assistant, event_user
     answer = str(message or (final if phased else fallback) or (partial if not complete else '')).strip()
     if instruction:
-        records.append(dict(instruction=instruction[:100000], markdown=answer[:150000], incomplete=not complete))
+        records.append(dict(instruction=instruction if full else instruction[:100000], markdown=answer if full else answer[:150000], incomplete=not complete))
     instruction=''; final=''; fallback=''; partial=''; phased=False; active=False; saw_assistant=False; event_user=False
 
 def user_text(payload):
@@ -94,7 +95,7 @@ def user_text(payload):
     return '\n\n'.join(parts).strip()
 
 with open(path, 'rb') as f:
-    start=max(0, os.path.getsize(path)-8000000); f.seek(start)
+    start=0 if full else max(0, os.path.getsize(path)-8000000); f.seek(start)
     if start: f.readline()
     lines=f.read().decode('utf-8','replace').splitlines()
 for line in lines:
@@ -135,6 +136,6 @@ for line in lines:
         elif typ in ('function_call','custom_tool_call','web_search_call'): fallback=''
 if instruction: flush()
 if records: records[-1].update(contextTokens=tokens, contextWindow=window, contextCompacted=compacted)
-print(json.dumps(records[-40:]))
+print(json.dumps(records if full else records[-40:]))
 """#
 }

@@ -31,13 +31,17 @@ final class BriefTransport: @unchecked Sendable {
         }
     }
 
-    func run(project: Project, executable: String?, sessionID: String, resume: Bool, model: String = "", agent: String = "claude", textOnly: Bool = false) throws -> BoundedEventStream<Event> {
+    func run(project: Project, executable: String?, sessionID: String, resume: Bool, model: String = "", agent: String = "claude", textOnly: Bool = false, systemPromptFile: URL? = nil) throws -> BoundedEventStream<Event> {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     "--permission-prompt-tool", "stdio", "--permission-mode", "auto", resume ? "--resume" : "--session-id", sessionID]
         if textOnly && agent == "claude" {
             args += ["--tools", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
                      "--disable-slash-commands", "--no-session-persistence", "--max-turns", "1",
                      "--setting-sources", "", "--settings", "{\"disableAllHooks\":true}"]
+        }
+        if let systemPromptFile, textOnly && agent == "claude" {
+            guard !project.isRemote else { throw ResearchError.message("A local side-question context file cannot be used over SSH.") }
+            args += ["--system-prompt-file", systemPromptFile.path]
         }
         if !model.isEmpty { args += ["--model", model] }
         if agent == "codex" {
@@ -520,6 +524,22 @@ struct BriefAttachment: Identifiable {
         }
         return true
     }
+    func sideQuestionContext() async throws -> ConversationQuestionContext {
+        let live = replies.map { ConversationQuestionContext.Turn(instruction: $0.instruction, answer: $0.markdown, incomplete: $0.incomplete) }
+        let active = running && !pendingInstruction.isEmpty ? ConversationQuestionContext.Turn(
+            instruction: Self.prompt(pendingInstruction, attachments: pendingAttachments),
+            answer: agent == "codex" ? codex.answer : agent == "gemini" ? geminiAnswer : "", incomplete: true) : nil
+        let project = project, id = sessionID, provider = agent
+        var history: [ConversationQuestionContext.Turn] = []
+        if hasStoredSession {
+            let records = try await Task.detached { try BriefHistory.read(project, id: id, agent: provider, full: true).get() }.value
+            try Task.checkCancellation()
+            history = records.map { .init(instruction: $0.instruction, answer: $0.markdown, incomplete: $0.incomplete == true) }
+        }
+        return ConversationQuestionContext(project: project.path, host: project.host, title: title,
+                                           turns: ConversationQuestionContext.merge(history: history, live: live, active: active))
+    }
+
     var hasStoredSession: Bool { resume }
     var canContinue: Bool { resume && interrupted && !running && !loadingHistory && !changingModel }
     var current: BriefReply? { replies.indices.contains(index) ? replies[index] : nil }
@@ -1296,19 +1316,20 @@ enum BriefHistory {
             .map { BriefReply(instruction: $0.instruction, markdown: $0.markdown,
                              provider: $0.provider ?? provider, incomplete: $0.incomplete == true) }
     }
-    static func read(_ project: Project, id: String, agent: String = "claude") -> Result<[Record], Error> {
+    static func read(_ project: Project, id: String, agent: String = "claude", full: Bool = false) -> Result<[Record], Error> {
         if let snapshot = AgentTranscriptStore.snapshot(project, id: id, agent: agent) { return .success(snapshot.records) }
         if agent == "gemini" { return GeminiTranscriptStore.read(project, id: id) }
-        if agent == "codex" { return CodexHistory.read(project, id: id) }
+        if agent == "codex" { return CodexHistory.read(project, id: id, full: full) }
         guard UUID(uuidString: id) != nil else { return .failure(ResearchError.message("Invalid saved session ID.")) }
-        let command = "python3 -c " + Command.shellQuote(script) + " " + Command.shellQuote(id)
-        let output = project.isRemote ? Command.ssh(project.host, command, maxOutput: 2_000_000, timeout: 45) : Command.run("/bin/zsh", ["-c", command], maxOutput: 2_000_000)
+        let command = "python3 -c " + Command.shellQuote(script) + " " + Command.shellQuote(id) + (full ? " --full" : "")
+        let output = project.isRemote ? Command.ssh(project.host, command, maxOutput: full ? 64_000_000 : 2_000_000, timeout: 45) : Command.run("/bin/zsh", ["-c", command], maxOutput: full ? 64_000_000 : 2_000_000)
         guard output.2 == 0 else { return .failure(ResearchError.message("Could not load saved responses. " + output.1)) }
         do { return .success(try JSONDecoder().decode([Record].self, from: Data(output.0.utf8))) }
         catch { return .failure(error) }
     }
     static let script = #"""
 import os, glob, sys, json
+full = '--full' in sys.argv[2:]
 root = os.path.join(os.environ.get('CLAUDE_CONFIG_DIR', os.path.expanduser('~/.claude')), 'projects')
 files = glob.glob(os.path.join(root, '*', sys.argv[1] + '.jsonl'))
 records = []
@@ -1334,16 +1355,16 @@ def flush():
     text = '\n\n'.join(parts[k] for k in sorted(parts)).strip()
     confirmed = stop_reason in ('end_turn', 'stop_sequence') or (stop_reason is None and completion)
     if confirmed and not has_tools and text:
-        records.append(dict(instruction=instruction[:100000], markdown=text[:150000]))
+        records.append(dict(instruction=instruction if full else instruction[:100000], markdown=text if full else text[:150000]))
     elif not confirmed or has_tools:
-        records.append(dict(instruction=instruction[:100000], markdown=(text or last_text)[:150000], incomplete=True))
+        records.append(dict(instruction=instruction if full else instruction[:100000], markdown=(text or last_text) if full else (text or last_text)[:150000], incomplete=True))
 
 if not files: raise RuntimeError('Saved transcript is not available.')
 f = max(files, key=os.path.getmtime)
 with open(f, 'rb') as stream:
-    start = max(0, os.path.getsize(f) - 8000000)
+    start = 0 if full else max(0, os.path.getsize(f) - 8000000)
     stream.seek(start)
-    data = stream.read(8000000)
+    data = stream.read() if full else stream.read(8000000)
     if start: data = data.partition(b'\n')[2]
 for raw in data.splitlines():
     try: event = json.loads(raw)
@@ -1405,7 +1426,7 @@ if records:
     records[-1]["contextTokens"] = context_tokens
     records[-1]["contextWindow"] = context_window
     records[-1]["contextCompacted"] = context_compacted
-print(json.dumps(records[-40:]))
+print(json.dumps(records if full else records[-40:]))
 """#
 }
 
@@ -1621,6 +1642,8 @@ struct BriefAgentView: View {
     @State private var showCustomModel = false
     @State private var showSharedSkills = false
     @State private var showAttachRemote = false
+    @State private var showSideQuestion = false
+    @State private var sideQuestionSize = CGSize(width: 420, height: 340)
     @State private var heightCache = HeightCache()
     private var file: BriefChangedFile? { session.changes.first { $0.id == fileID } ?? session.changes.first }
 
@@ -1679,6 +1702,10 @@ struct BriefAgentView: View {
                 DeskErrorToast(message: "A terminal agent is still running in this workspace. Stop it before sending another instruction.", title: "Agent already running")
                     .frame(maxWidth: 320).padding(12)
             }
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            sideQuestionSize = CGSize(width: min(420, max(220, size.width - 48)),
+                                      height: min(340, max(120, size.height - 120)))
         }
         .task(id: session.id) { session.refreshChanges(); model.refreshHistory(session.project); await session.refreshModels() }
         .onChange(of: fileID) { _, _ in selected.removeAll(); anchor = nil }
@@ -1799,6 +1826,14 @@ struct BriefAgentView: View {
                     .disabled(dictation.busy || session.loadingHistory || session.reloading)
                     .help(dictation.recording ? "Stop dictation" : "Dictate")
                     .accessibilityLabel(dictation.recording ? "Stop dictation" : "Dictate")
+                Button { showSideQuestion.toggle() } label: { Label("BTW", systemImage: "bubble.left.and.bubble.right") }
+                    .buttonStyle(DeskButtonStyle(compact: true))
+                    .help("Ask a side question with this conversation as context")
+                    .accessibilityLabel("Ask a side question")
+                    .disabled(session.loadingHistory || session.reloading)
+                    .popover(isPresented: $showSideQuestion, arrowEdge: .bottom) {
+                        ConversationQuickChatView(session: session, close: { showSideQuestion = false }, maximumSize: sideQuestionSize).id(session.id)
+                    }
                 Spacer(minLength: 0)
                 if session.running && !session.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button("Steer", systemImage: "arrow.triangle.turn.up.right.diamond") { session.steerCurrentTurn() }

@@ -178,7 +178,6 @@ final class TeXEditorModel: ObservableObject {
     @Published var saving = false
     @Published var showPicker = false
     @Published var pickerError = ""
-    @Published var previewVisible = false
     @Published var commentsVisible = false
     @Published var showFind = false
     @Published var showReplace = false
@@ -241,7 +240,7 @@ final class TeXEditorModel: ObservableObject {
         activeComment = nil; commentJump = nil; findRequest = nil
         loadingComments = false
         persistComments()
-        document = nil; log = ""; previewVisible = false
+        document = nil; log = ""
         if let projectID {
             defaults.set(try JSONEncoder().encode(source), forKey: "texProjectSource:" + projectID.uuidString)
             if !source.isRemote { defaults.set(source.path, forKey: "texProjectFile:" + projectID.uuidString) }
@@ -281,7 +280,7 @@ final class TeXEditorModel: ObservableObject {
               range.length > 0, NSMaxRange(range) <= (text as NSString).length else { return }
         let comment = NoteComment(quote: (text as NSString).substring(with: range), location: range.location, length: range.length)
         comments.append(comment); activeComment = comment.id
-        commentsVisible = true; previewVisible = false
+        commentsVisible = true
     }
 
     func selectComment(_ comment: NoteComment) {
@@ -332,7 +331,12 @@ final class TeXEditorModel: ObservableObject {
     }
 
     @discardableResult func saveSource() async -> Bool {
-        guard !busy, let source else { return false }
+        guard !busy else { return false }
+        return await persistSource()
+    }
+
+    private func persistSource() async -> Bool {
+        guard let source else { return false }
         guard source.isRemote else { return save() }
         saving = true
         defer { saving = false }
@@ -346,11 +350,14 @@ final class TeXEditorModel: ObservableObject {
 
     func compile() {
         guard !busy, let source else { return }
-        compiling = true; log = source.isRemote ? "Downloading TeX inputs from \(source.host)…" : "Preparing TeX inputs…"
+        compiling = true; log = dirty ? "Saving source…" : "Preparing TeX inputs…"
         let io = remoteIO, value = text
         build = Task {
+            defer { compiling = false }
+            if dirty, !(await persistSource()) { return }
+            log = source.isRemote ? "Downloading TeX inputs from \(source.host)…" : "Preparing TeX inputs…"
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ResearchDesk-TeX-Project-\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: folder); compiling = false }
+            defer { try? FileManager.default.removeItem(at: folder) }
             do {
                 let local = try await Task.detached {
                     let local = try io.snapshot(source, to: folder)
@@ -365,7 +372,7 @@ final class TeXEditorModel: ObservableObject {
                     log = "Build failed.\n" + result.log; return
                 }
                 document = pdf; log = "Compiled on this MacBook.\n" + result.log
-                previewVisible = true; commentsVisible = false
+                commentsVisible = false
             } catch { fail(error) }
         }
     }
@@ -405,20 +412,34 @@ struct TeXEditorPane: View {
                 GeometryReader { geometry in
                 HStack(spacing: 0) {
                     NotesEditor(text: Binding(get: { model.text }, set: model.setText), findRequest: model.findRequest,
-                                isEditable: model.file != nil && !model.busy, accessibilityLabel: "TeX source",
+                                isEditable: model.file != nil && !model.busy, showsLineNumbers: true, accessibilityLabel: "TeX source",
                                 comments: model.comments, activeComment: model.activeComment, commentJump: model.commentJump,
                                 addComment: model.addComment, selectComment: { id in
-                                    model.activeComment = id; model.commentsVisible = true; model.previewVisible = false
+                                    model.activeComment = id; model.commentsVisible = true
                                 })
-                        .id(model.source?.identity).padding(10).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if model.commentsVisible {
-                        NoteCommentsSidebar(comments: $model.comments, activeID: $model.activeComment,
-                                            select: model.selectComment, save: {}, close: { model.commentsVisible = false })
-                            .padding(10).frame(width: min(310, geometry.size.width * 0.44))
-                    } else if model.previewVisible, let document = model.document {
+                        .id(model.source?.identity).padding(10).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                    Divider().overlay(DeskStyle.edge)
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("PDF preview").font(.system(size: 11, weight: .medium)).foregroundStyle(DeskStyle.muted)
+                            Spacer()
+                            if model.compiling { ProgressView().controlSize(.mini) }
+                        }.padding(.horizontal, 16).frame(height: 36)
                         Divider().overlay(DeskStyle.edge)
-                        PDFDocumentView(document: document).frame(width: geometry.size.width * 0.48)
-                    }
+                        if let document = model.document {
+                            PDFDocumentView(document: document)
+                        } else {
+                            VStack(spacing: 10) {
+                                Text(model.compiling ? "Compiling…" : "Your PDF will appear here")
+                                    .font(.system(size: 13, weight: .medium)).foregroundStyle(DeskStyle.accent)
+                                Text("Compile the document to preview it alongside your source.")
+                                    .font(.system(size: 11)).foregroundStyle(DeskStyle.muted)
+                                    .multilineTextAlignment(.center)
+                            }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }.frame(width: geometry.size.width * 0.48)
+                        .background(DeskStyle.surface)
+
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -485,13 +506,13 @@ struct TeXEditorPane: View {
                 .help(model.source?.label ?? "TeX Editor")
             if model.dirty { Circle().fill(DeskStyle.highlight).frame(width: 5, height: 5).help("Unsaved changes") }
             Spacer(minLength: 8)
-            Button { Task { await model.saveSource() } } label: { Text("💾") }
+            Button { Task { await model.saveSource() } } label: { Image(systemName: "square.and.arrow.down") }
                 .buttonStyle(DeskButtonStyle(compact: true)).disabled(!model.dirty || model.busy)
                 .help(model.source?.isRemote == true ? "Save source back to SSH (⌘S)" : "Save source (⌘S)")
                 .accessibilityLabel("Save")
-            Button(action: model.compile) { Text("▶️") }
+            Button(action: model.compile) { Image(systemName: "play") }
                 .buttonStyle(DeskButtonStyle(compact: true)).disabled(model.file == nil || model.busy)
-                .help("Compile current source on this MacBook").accessibilityLabel("Compile")
+                .help("Save and compile current source on this MacBook").accessibilityLabel("Compile")
             Divider().frame(height: 18).padding(.horizontal, 3)
             Button { model.openFind(replace: false) } label: { Image(systemName: "magnifyingglass") }
                 .keyboardShortcut("f", modifiers: .command)
@@ -501,17 +522,16 @@ struct TeXEditorPane: View {
                 .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(model.file == nil || model.busy).hidden().frame(width: 0, height: 0)
             Button {
-                model.previewVisible.toggle(); if model.previewVisible { model.commentsVisible = false }
-            } label: { Image(systemName: "doc.richtext") }
-                .buttonStyle(DeskButtonStyle(compact: true)).disabled(model.document == nil)
-                .foregroundStyle(model.previewVisible ? DeskStyle.controlTint : DeskStyle.muted)
-                .help("Show or hide PDF preview").accessibilityLabel("PDF preview")
-            Button {
-                model.commentsVisible.toggle(); if model.commentsVisible { model.previewVisible = false }
+                model.commentsVisible.toggle()
             } label: { Image(systemName: "text.bubble") }
                 .buttonStyle(DeskButtonStyle(compact: true)).disabled(model.file == nil)
                 .foregroundStyle(model.commentsVisible ? DeskStyle.controlTint : DeskStyle.muted)
                 .help("Comments (\(model.comments.filter { !$0.resolved }.count))").accessibilityLabel("Comments")
+                .popover(isPresented: $model.commentsVisible) {
+                    NoteCommentsSidebar(comments: $model.comments, activeID: $model.activeComment,
+                                        select: model.selectComment, save: {}, close: { model.commentsVisible = false })
+                        .padding(12).frame(width: 310, height: 440)
+                }
             Menu {
                 Button("Export PDF…", systemImage: "square.and.arrow.up", action: model.exportPDF).disabled(model.document == nil || model.busy)
                 Button("Find and replace…") { model.openFind(replace: true) }.disabled(model.file == nil || model.busy)
