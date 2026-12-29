@@ -1153,7 +1153,7 @@ enum Command {
                                 showSkills: { showSettings = false; showSharedSkills = true },
                                 showUsage: { showSettings = false; showUsage = true },
                                 showArchived: { showSettings = false; showArchived = true })
-                                .deskAppearance().paperScreen()
+                                .deskAppearance()
                         }
                     }.padding(.horizontal, 12).padding(.bottom, 26)
                         .sheet(isPresented: $showUsage) { ClaudeUsagePane() }

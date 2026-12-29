@@ -85,7 +85,7 @@ struct DeskSettingsPopover: View {
                         PaperDisplaySettings()
                             .padding(16).frame(width: 350)
                             .background(DeskStyle.surface)
-                            .deskAppearance().paperScreen()
+                            .deskAppearance()
                     }
                 Toggle("Paper-style enabled", isOn: $paperEnabled)
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)

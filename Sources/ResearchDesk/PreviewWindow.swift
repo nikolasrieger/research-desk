@@ -99,7 +99,6 @@ struct StandaloneFilePreview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DeskStyle.background)
         .preferredColorScheme(paper ? .light : .dark)
-        .paperScreen()
         .tint(DeskStyle.controlTint)
     }
 }

@@ -37,7 +37,7 @@ enum PaperPreset: String, CaseIterable, Identifiable {
 
 /// Maps luminance to a fixed chromatic axis. Red uses zero blue and green
 /// for paper AND ink, rather than leaving a blue pedestal in dark pixels.
-struct PaperTone {
+struct PaperTone: Equatable {
     var dimming: Double = 0.55
     var warmth: Double = 0.18
     var brightness: Double = 1
@@ -159,82 +159,15 @@ extension View {
     func paperScreen() -> some View { modifier(PaperScreenModifier()) }
 }
 
+/// The main desk publishes its saved settings once; the controller discovers
+/// native sheets and popovers after AppKit has finished attaching their content.
 private struct PaperWindowTreatment: NSViewRepresentable {
     let enabled: Bool
     let tone: PaperTone
     let grain: Double
-
-    final class Anchor: NSView {
-        var enabled = false
-        var tone = PaperTone()
-        var grain = 0.35
-        private weak var target: NSView?
-        private weak var styledWindow: NSWindow?
-        private var originalWindowBackground: NSColor?
-        private var originalFilters: [CIFilter] = []
-        private var previous: [Double] = []
-        private let texture = PaperGrainView()
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            apply()
-        }
-        func apply() {
-            guard let root = window?.contentView else { return }
-            if target !== root {
-                detach()
-                target = root
-                styledWindow = window
-                originalWindowBackground = window?.backgroundColor
-                root.wantsLayer = true
-                originalFilters = root.contentFilters
-            }
-            let settings = [enabled ? 1.0 : 0.0, tone.dimming, tone.warmth, tone.brightness, grain]
-            guard settings != previous else { return }
-            previous = settings
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            root.contentFilters = enabled ? originalFilters + [tone.filter()] : originalFilters
-            if enabled {
-                styledWindow?.backgroundColor = NSColor(srgbRed: tone.white.x, green: tone.white.y, blue: tone.white.z, alpha: 1)
-            } else {
-                if let originalWindowBackground { styledWindow?.backgroundColor = originalWindowBackground }
-            }
-            if enabled && grain > 0 {
-                texture.frame = root.bounds
-                texture.autoresizingMask = [.width, .height]
-                texture.alphaValue = PaperTone.unit(grain) * 0.18
-                if texture.superview !== root { root.addSubview(texture, positioned: .above, relativeTo: nil) }
-            } else { texture.removeFromSuperview() }
-            CATransaction.commit()
-        }
-        func detach() {
-            target?.contentFilters = originalFilters
-            if let originalWindowBackground { styledWindow?.backgroundColor = originalWindowBackground }
-            styledWindow = nil
-            texture.removeFromSuperview()
-            target = nil
-            previous = []
-        }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-    func makeNSView(context: Context) -> Anchor { Anchor() }
-    func updateNSView(_ view: Anchor, context: Context) {
-        view.enabled = enabled; view.tone = tone; view.grain = grain
-        view.apply()
-    }
-    static func dismantleNSView(_ view: Anchor, coordinator: ()) { view.detach() }
-}
-
-/// A cached, seamless cotton-paper stock. It stays still as content scrolls,
-/// requires no capture or animation, and lets all input pass to the content.
-private final class PaperGrainView: NSView {
-    override var isOpaque: Bool { false }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func accessibilityIsIgnored() -> Bool { true }
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor(patternImage: PaperStockTexture.tile).setFill()
-        dirtyRect.fill()
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        PaperWindowController.shared.configure(enabled: enabled, tone: tone, grain: grain)
     }
 }
 
