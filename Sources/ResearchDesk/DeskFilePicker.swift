@@ -108,7 +108,7 @@ struct DeskFilePicker: View {
                     .disabled(busy || directory.isEmpty || (!directoriesOnly && selection.isEmpty))
             }
         }.padding(24).frame(width: 650, height: 510).background(DeskStyle.background)
-            .foregroundStyle(DeskStyle.accent).buttonStyle(DeskButtonStyle()).preferredColorScheme(.dark)
+            .foregroundStyle(DeskStyle.accent).buttonStyle(DeskButtonStyle()).deskAppearance()
             .task { load(initialPath) }
     }
     private var visibleEntries: [RemoteEntry] {

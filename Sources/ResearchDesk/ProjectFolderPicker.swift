@@ -82,7 +82,7 @@ struct ProjectFolderPicker: View {
             }
         }
         .padding(24).frame(width: 610, height: 510).background(DeskStyle.background)
-        .foregroundStyle(DeskStyle.accent).buttonStyle(DeskButtonStyle()).preferredColorScheme(.dark)
+        .foregroundStyle(DeskStyle.accent).buttonStyle(DeskButtonStyle()).deskAppearance()
         .interactiveDismissDisabled(busy)
         .onAppear { browse(initialPath) }
         .alert("New folder", isPresented: $newFolder) {

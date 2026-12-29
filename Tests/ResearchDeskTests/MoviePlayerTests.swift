@@ -58,7 +58,7 @@ final class MoviePlayerTests: XCTestCase {
     }
 
     @MainActor
-    func testEmbeddedAndStandaloneMP4PreviewsMountNativePlayer() async throws {
+    func testEmbeddedAndExpandedMP4PreviewsMountNativePlayer() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -66,7 +66,7 @@ final class MoviePlayerTests: XCTestCase {
         let project = Project(name: "Movie", path: root.path)
         for standalone in [false, true] {
             let content: AnyView
-            if standalone { content = AnyView(StandaloneFilePreview(request: PreviewWindowRequest(project: project, path: source.path))) }
+            if standalone { content = AnyView(DeskPreviewPopup(request: PreviewWindowRequest(project: project, path: source.path), size: CGSize(width: 860, height: 610))) }
             else { content = AnyView(AgentFilePreviewContent(project: project, path: source.path, openLink: { _ in .systemAction }, allowsNewWindow: false)) }
             let hosting = NSHostingView(rootView: content)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)

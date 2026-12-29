@@ -4,16 +4,20 @@ import Darwin
 import SwiftTerm
 
 enum DeskStyle {
-    // Neutral charcoal chrome. Action controls use graphite; data keeps its own accents.
-    static let background = Color(white: 0.145)
-    static let sidebar = Color(white: 0.125)
-    static let surface = Color(white: 0.155)
-    static let raised = Color(white: 0.19)
-    static let edge = Color.white.opacity(0.10)
-    static let muted = Color(white: 0.58)
-    static let accent = Color(white: 0.80)
-    static let controlText = Color(white: 0.90)
-    static let controlTint = Color(white: 0.72)
+    static func adaptive(_ dark: NSColor, _ light: NSColor) -> SwiftUI.Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        })
+    }
+    static let background = adaptive(NSColor(white: 0.145, alpha: 1), NSColor(white: 0.91, alpha: 1))
+    static let sidebar = adaptive(NSColor(white: 0.125, alpha: 1), NSColor(white: 0.84, alpha: 1))
+    static let surface = adaptive(NSColor(white: 0.155, alpha: 1), NSColor(white: 0.93, alpha: 1))
+    static let raised = adaptive(NSColor(white: 0.19, alpha: 1), NSColor(white: 0.80, alpha: 1))
+    static let edge = adaptive(.white.withAlphaComponent(0.10), .black.withAlphaComponent(0.14))
+    static let muted = adaptive(NSColor(white: 0.58, alpha: 1), NSColor(white: 0.40, alpha: 1))
+    static let accent = adaptive(NSColor(white: 0.80, alpha: 1), NSColor(white: 0.22, alpha: 1))
+    static let controlText = adaptive(NSColor(white: 0.90, alpha: 1), NSColor(white: 0.15, alpha: 1))
+    static let controlTint = adaptive(NSColor(white: 0.72, alpha: 1), NSColor(white: 0.32, alpha: 1))
     static let highlight = Color(red: 0.18, green: 0.48, blue: 0.73)
     static let running = Color(red: 0.48, green: 0.67, blue: 0.48)
     static let terminalBackground = NSColor(white: 0.145, alpha: 1)
@@ -67,7 +71,7 @@ struct DeskMetalPlate: View {
     var pressed = false
     var body: some View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(pressed ? Color.white.opacity(0.09) : DeskStyle.raised)
+            .fill(pressed ? Color.primary.opacity(0.09) : DeskStyle.raised)
             .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(DeskStyle.edge, lineWidth: 1) }
             .allowsHitTesting(false).accessibilityHidden(true)
     }
@@ -120,10 +124,10 @@ struct DeskButtonStyle: ButtonStyle {
                 .frame(minHeight: compact ? 26 : 31)
                 .background {
                     RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
-                        .fill(Color.white.opacity(prominent ? (configuration.isPressed ? 0.13 : activeHover ? 0.105 : 0.075) : (configuration.isPressed ? 0.07 : activeHover ? 0.035 : 0)))
+                        .fill(Color.primary.opacity(prominent ? (configuration.isPressed ? 0.13 : activeHover ? 0.105 : 0.075) : (configuration.isPressed ? 0.07 : activeHover ? 0.035 : 0)))
                         .overlay {
                             RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
-                                .strokeBorder(Color.white.opacity(prominent ? (activeHover ? 0.21 : 0.15) : (activeHover ? 0.14 : 0.075)), lineWidth: 0.5)
+                                .strokeBorder(Color.primary.opacity(prominent ? (activeHover ? 0.21 : 0.15) : (activeHover ? 0.14 : 0.075)), lineWidth: 0.5)
                         }
                 }
                 .contentShape(RoundedRectangle(cornerRadius: DeskRadius.control))
@@ -150,7 +154,7 @@ struct DeskSidebarRowStyle: ButtonStyle {
                 .foregroundStyle(DeskStyle.accent)
                 .background {
                     RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
-                        .fill(selected ? Color.white.opacity(0.115) : Color.white.opacity(configuration.isPressed ? 0.09 : hovered ? 0.045 : 0))
+                        .fill(selected ? Color.primary.opacity(0.115) : Color.primary.opacity(configuration.isPressed ? 0.09 : hovered ? 0.045 : 0))
                 }
                 .onHover { hovered = $0 }
                 .animation(.easeOut(duration: 0.12), value: hovered)
@@ -166,13 +170,13 @@ private struct DeskProjectRowStyle: ViewModifier {
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func body(content: Content) -> some View {
-        content.foregroundStyle(selected ? Color.white.opacity(0.94) : DeskStyle.accent)
+        content.foregroundStyle(selected ? DeskStyle.controlText : DeskStyle.accent)
             .background {
                 RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
-                    .fill(Color.white.opacity(selected ? 0.075 : hovered ? 0.045 : store.hasFreshReply(for: project) ? 0.035 : 0))
+                    .fill(Color.primary.opacity(selected ? 0.075 : hovered ? 0.045 : store.hasFreshReply(for: project) ? 0.035 : 0))
                     .overlay {
                         RoundedRectangle(cornerRadius: DeskRadius.control, style: .continuous)
-                            .strokeBorder(Color.white.opacity(selected ? 0.095 : hovered ? 0.045 : 0), lineWidth: 0.5)
+                            .strokeBorder(Color.primary.opacity(selected ? 0.095 : hovered ? 0.045 : 0), lineWidth: 0.5)
                     }
             }
             .overlay(alignment: .leading) {
@@ -233,7 +237,7 @@ struct DeskMenuLabel: View {
         }
         .font(DeskTypography.control).foregroundStyle(DeskStyle.accent)
         .padding(.horizontal, 10).frame(height: 30)
-        .background(Color.white.opacity(0.025), in: RoundedRectangle(cornerRadius: DeskRadius.control))
+        .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: DeskRadius.control))
         .overlay { RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(DeskStyle.edge, lineWidth: 0.5) }
         .contentShape(RoundedRectangle(cornerRadius: DeskRadius.control))
     }
@@ -269,7 +273,7 @@ struct DeskChoiceMenu: View {
                     }.padding(6)
                 }.frame(width: 210, height: min(CGFloat(choices.count) * 32 + 12, 280))
                     .background(DeskStyle.surface)
-                    .preferredColorScheme(.dark)
+                    .deskAppearance()
             }
     }
 }
@@ -466,13 +470,18 @@ enum AgentLocator {
 
 struct EmbeddedTerminal: NSViewRepresentable {
     @ObservedObject var session: AgentSession
+    @AppStorage("paperAppearance", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var paper = false
+    func makeCoordinator() -> PaperTerminalPalette { PaperTerminalPalette() }
     func makeNSView(context: Context) -> LocalProcessTerminalView {
         session.terminal.presentationSuspended = false
         DispatchQueue.main.async { session.start() }
         return session.terminal
     }
-    func updateNSView(_ nsView: LocalProcessTerminalView, context: Context) {}
-    static func dismantleNSView(_ nsView: LocalProcessTerminalView, coordinator: ()) {
+    func updateNSView(_ nsView: LocalProcessTerminalView, context: Context) {
+        context.coordinator.apply(to: nsView, paper: paper)
+    }
+    static func dismantleNSView(_ nsView: LocalProcessTerminalView, coordinator: PaperTerminalPalette) {
+        coordinator.apply(to: nsView, paper: false)
         nsView.presentationSuspended = true
     }
 }
@@ -1099,6 +1108,7 @@ enum Command {
 
 @main struct ResearchDeskApp: App {
     @StateObject private var model = DeskModel()
+    @AppStorage("paperAppearance", store: UserDefaults(suiteName: WorkspaceStorage.domain)) private var paperAppearance = false
     @StateObject private var sidebarSizing = SidebarSizing()
     @StateObject private var statistics = StatisticsStore.shared
     @State private var showUsage = false
@@ -1117,8 +1127,8 @@ enum Command {
                         AppSwitcherMenu {
                             HStack(spacing: 10) {
                                 DeskMark(size: 20).padding(7)
-                                    .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
-                                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5) }
+                                    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+                                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) }
                                 Text("Research Desk").font(.system(size: 13, weight: .semibold)).tracking(-0.25).lineLimit(1)
                             }.foregroundStyle(DeskStyle.accent).fixedSize().contentShape(Rectangle())
                         }
@@ -1143,6 +1153,7 @@ enum Command {
                                 showSkills: { showSettings = false; showSharedSkills = true },
                                 showUsage: { showSettings = false; showUsage = true },
                                 showArchived: { showSettings = false; showArchived = true })
+                                .deskAppearance().paperScreen()
                         }
                     }.padding(.horizontal, 12).padding(.bottom, 26)
                         .sheet(isPresented: $showUsage) { ClaudeUsagePane() }
@@ -1152,7 +1163,7 @@ enum Command {
                         Text("\(model.activeProjects.count)")
                             .font(.system(size: 10, weight: .medium, design: .rounded))
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.white.opacity(0.055), in: Capsule())
+                            .background(Color.primary.opacity(0.055), in: Capsule())
                         Spacer()
                         Menu {
                             Button("Open local folder…", systemImage: "folder.badge.plus") { model.addLocal() }
@@ -1172,7 +1183,7 @@ enum Command {
                                         .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(model.selected == project.id && !model.ideasSelected && !model.statisticsSelected ? DeskStyle.controlText : DeskStyle.muted)
                                         .frame(width: 28, height: 28)
-                                        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+                                        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(project.name).font(.system(size: 12.5, weight: model.selected == project.id && !model.ideasSelected && !model.statisticsSelected ? .medium : .regular)).lineLimit(1)
                                         if project.isRemote {
@@ -1219,7 +1230,7 @@ enum Command {
                 }
                 .background { DeskSidebarBackdrop() }
                 .overlay(alignment: .trailing) {
-                    Rectangle().fill(Color.white.opacity(0.035)).frame(width: 1).allowsHitTesting(false)
+                    Rectangle().fill(Color.primary.opacity(0.035)).frame(width: 1).allowsHitTesting(false)
                 }
                 .frame(width: sidebarSizing.width).frame(maxHeight: .infinity)
                 DeskSidebarResizeHandle(sizing: sidebarSizing)
@@ -1248,11 +1259,13 @@ enum Command {
             }
             .overlay(alignment: .bottomTrailing) { LocalWorkMemoryNotice().padding(16) }
             .background(DeskWindowChrome().frame(width: 0, height: 0))
+            .deskPreviewPopups()
+            .paperScreen()
             .environment(\.deskToggleSidebar, { sidebarHidden.toggle() })
             .environment(\.deskSidebarHidden, sidebarHidden)
             .buttonStyle(DeskButtonStyle())
             .frame(minWidth: 820, minHeight: 560)
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(paperAppearance ? .light : .dark)
             .tint(DeskStyle.controlTint)
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 sidebarSizing.save()
@@ -1303,18 +1316,14 @@ enum Command {
                 .disabled(model.current == nil)
             }
             CommandGroup(after: .toolbar) {
+                Toggle("Paper appearance", isOn: $paperAppearance)
+                    .keyboardShortcut("p", modifiers: [.control, .command])
                 Button(sidebarHidden ? "Show workspace sidebar" : "Hide workspace sidebar") { sidebarHidden.toggle() }
                     .keyboardShortcut("s", modifiers: [.control, .command])
             }
         }
 
-        WindowGroup("Preview", id: "file-preview", for: PreviewWindowRequest.self) { $request in
-            if let request {
-                StandaloneFilePreview(request: request).id(request)
-            }
-        }
-        .defaultSize(width: 1100, height: 800)
-        .windowResizability(.contentMinSize)
+
     }
 }
 

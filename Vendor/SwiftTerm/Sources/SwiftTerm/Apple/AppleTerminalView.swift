@@ -188,6 +188,12 @@ extension TerminalView {
     
     func mapColor (color: Attribute.Color, isFg: Bool, isBold: Bool, useBrightColors: Bool = true) -> TTColor
     {
+        #if os(macOS)
+        if inkOnPaper {
+            if color == .defaultInvertedColor { return isFg ? nativeBackgroundColor : nativeForegroundColor }
+            return isFg ? nativeForegroundColor : nativeBackgroundColor
+        }
+        #endif
         switch color {
         case .defaultColor:
             if isFg {
@@ -356,7 +362,9 @@ extension TerminalView {
         let flags = attribute.style
         var bg = attribute.bg
         var fg = attribute.fg
-        
+        #if os(macOS)
+        if inkOnPaper { bg = .defaultColor; fg = .defaultColor }
+        #endif
         if flags.contains (.inverse) {
             swap (&bg, &fg)
             

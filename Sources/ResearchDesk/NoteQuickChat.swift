@@ -144,7 +144,7 @@ struct NoteQuickChatView: View {
                 if !chat.error.isEmpty { Text(chat.error).font(DeskTypography.caption).foregroundStyle(.orange).lineLimit(4).textSelection(.enabled) }
             }
         }.padding(14).frame(width: 360).background(DeskStyle.background).foregroundStyle(DeskStyle.accent)
-            .preferredColorScheme(.dark)
+            .deskAppearance()
             .onAppear { questionFocused = true }
             .onDisappear { chat.cancel() }
     }

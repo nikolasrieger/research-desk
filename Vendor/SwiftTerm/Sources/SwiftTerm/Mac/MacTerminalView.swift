@@ -321,6 +321,12 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     /// Controls weather to use high ansi colors, if false terminal will use bold text instead of high ansi colors
     public var useBrightColors: Bool = true
 
+    /// Display all ANSI and true-color text as ink on the native background,
+    /// preserving reverse video and leaving the emulator's color state intact.
+    public var inkOnPaper: Bool = false {
+        didSet { if oldValue != inkOnPaper { colorsChanged() } }
+    }
+
     /// When true, block element (U+2580-U+259F) and box drawing (U+2500-U+257F) characters use custom rendering.
     public var customBlockGlyphs: Bool = true {
         didSet {

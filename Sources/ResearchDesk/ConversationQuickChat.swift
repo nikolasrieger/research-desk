@@ -112,7 +112,7 @@ struct ConversationQuickChatView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }.frame(height: min(contentHeight, max(24, maximumSize.height - 72)))
         }.padding(16).frame(width: maximumSize.width).clipped().background(DeskStyle.background).foregroundStyle(DeskStyle.accent)
-            .preferredColorScheme(.dark)
+            .deskAppearance()
             .onAppear { questionFocused = true }
             .onDisappear { contextTask?.cancel(); chat.cancel() }
     }

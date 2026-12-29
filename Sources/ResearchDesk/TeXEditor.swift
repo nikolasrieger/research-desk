@@ -573,7 +573,7 @@ private struct TeXSourcePicker: View {
                                Task { await model.openSource(source) }
                            }, cancel: { model.showPicker = false })
                 .id(locationID).disabled(model.opening)
-        }.background(DeskStyle.background).preferredColorScheme(.dark)
+        }.background(DeskStyle.background).deskAppearance()
     }
 }
 
