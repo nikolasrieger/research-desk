@@ -874,6 +874,15 @@ enum Command {
         defaults.set(Array(favoriteSessionKeys).sorted(), forKey: "favoriteSessionKeys")
     }
 
+    /// Read the live note at click time; preserve its entire contents and append the unmodified response.
+    func appendToNotes(_ response: String, for project: Project) {
+        guard !response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let current = note(for: project).text
+        let separator = current.isEmpty || current.hasSuffix("\n\n") ? "" : current.hasSuffix("\n") ? "\n" : "\n\n"
+        setNote(current + separator + response, for: project)
+        flushNotes()
+    }
+
     func setNote(_ text: String, for project: Project) {
         guard notes[project.id] != text else { return }
         let note = note(for: project)

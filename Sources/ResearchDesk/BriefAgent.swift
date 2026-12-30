@@ -1467,7 +1467,9 @@ struct BriefAgentPane: View {
     var body: some View {
         Group {
             if let selected {
-                BriefAgentView(session: selected, model: model, goBack: {
+                BriefAgentView(session: selected, model: model, appendToNotes: { response in
+                    model.appendToNotes(response, for: project)
+                }, goBack: {
                     self.selected = nil
                     for working in store.discoveryProjects(for: project) { store.discover(working) }
                 }, startNewChat: {
@@ -1625,6 +1627,7 @@ private struct BriefInstructionPreview: View, Equatable {
 struct BriefAgentView: View {
     @ObservedObject var session: BriefAgentModel
     @ObservedObject var model: DeskModel
+    let appendToNotes: (String) -> Void
     let goBack: () -> Void
     let startNewChat: () -> Void
     let switchProvider: (String) -> Void
@@ -1673,7 +1676,7 @@ struct BriefAgentView: View {
                 VStack(spacing: 0) {
                     contextIndicator
                     if !session.replies.isEmpty {
-                        ContinuousConversationView(session: session).id(session.id)
+                        ContinuousConversationView(session: session, appendToNotes: appendToNotes).id(session.id)
                             .environment(\.openURL, OpenURLAction { openFileLink($0) })
                     } else if session.historyLoadFailed && !session.running && !session.loadingHistory && !session.reloading {
                         VStack(spacing: 12) {

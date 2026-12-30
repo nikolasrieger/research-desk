@@ -40,6 +40,7 @@ private struct ConversationFrames: PreferenceKey {
 
 struct ContinuousConversationView: View {
     @ObservedObject var session: BriefAgentModel
+    let appendToNotes: (String) -> Void
     @State private var reading = ConversationReadingState()
     @State private var frames: [UUID: CGRect] = [:]
     private static let contentID = UUID(uuidString: "D8A13E5D-490B-4914-8DE5-40E0C185A1A1")!
@@ -162,6 +163,8 @@ struct ContinuousConversationView: View {
                 Spacer()
                 DeskCopyButton(text: reply.markdown, hint: "Copy response as Markdown", accessibilityName: "Copy response")
                     .buttonStyle(.plain).foregroundStyle(DeskStyle.muted)
+                AppendResponseToNotesButton(text: reply.markdown, append: appendToNotes)
+                    .buttonStyle(.plain).foregroundStyle(DeskStyle.muted)
             }.padding(.horizontal, 32).padding(.top, 20)
             MarkdownPreview(source: reply.markdown, rendersTables: true, linksFilePaths: true, scrollsVertically: false).equatable()
             Divider().padding(.horizontal, 32)
@@ -217,5 +220,26 @@ struct ContinuousConversationView: View {
         markedRead = true
         session.index = session.replies.count - 1
         session.markLatestRead()
+    }
+}
+
+/// Each message owns its confirmation state; appending does not navigate away from the conversation.
+struct AppendResponseToNotesButton: View {
+    let text: String
+    let append: (String) -> Void
+    @StateObject private var feedback = CopyFeedback()
+
+    var body: some View {
+        Button {
+            append(text)
+            feedback.succeeded()
+        } label: {
+            Image(systemName: feedback.copied ? "checkmark" : "text.badge.plus")
+        }
+        .disabled(feedback.copied || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .help(feedback.copied ? "Appended to notes" : "Append full response to project notes")
+        .accessibilityLabel(feedback.copied ? "Appended to notes" : "Append response to notes")
+        .onChange(of: text) { _, _ in feedback.clear() }
+        .onDisappear { feedback.clear() }
     }
 }
