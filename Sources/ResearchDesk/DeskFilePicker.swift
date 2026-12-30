@@ -11,6 +11,7 @@ struct DeskFilePicker: View {
     var directoriesOnly = false
     var multiple = false
     var extensions: Set<String> = []
+    var showsHiddenFiles = false
     var prompt = "Choose"
     var locations: [String] = []
     var selectedLocation = ""
@@ -120,7 +121,7 @@ struct DeskFilePicker: View {
         if let root, !FileBrowserIO.containsPath(requested, in: root) { error = "Choose a folder inside the project."; return }
         busy = true; error = ""
         Task {
-            let result = await Task.detached { PickerLocation.list(host: host, path: requested) }.value
+            let result = await Task.detached { PickerLocation.list(host: host, path: requested, showsHiddenFiles: showsHiddenFiles) }.value
             busy = false
             if let listing = result.0 {
                 if let root, !FileBrowserIO.containsPath(listing.path, in: root) { error = "Choose a folder inside the project."; return }
@@ -138,11 +139,11 @@ enum PickerLocation {
         if value.hasPrefix("/") || value.hasPrefix("~") { return value }
         return URL(fileURLWithPath: directory.isEmpty ? "/" : directory).appendingPathComponent(value).standardizedFileURL.path
     }
-    nonisolated static func list(host: String, path: String) -> (RemoteListing?, String) {
+    nonisolated static func list(host: String, path: String, showsHiddenFiles: Bool = false) -> (RemoteListing?, String) {
         if !host.isEmpty { return Command.remoteListing(host: host, path: path) }
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
         do {
-            let urls = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
+            let urls = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: showsHiddenFiles ? [] : [.skipsHiddenFiles])
             let entries = try urls.map { RemoteEntry(name: $0.lastPathComponent, directory: try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true) }
                 .sorted { $0.directory != $1.directory ? $0.directory : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             return (RemoteListing(path: url.path, entries: entries), "")

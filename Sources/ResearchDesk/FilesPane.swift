@@ -229,9 +229,12 @@ print(json.dumps(sorted(paths)))
             return (nil, "Folder is outside this project")
         }
         do {
-            let urls = try FileManager.default.contentsOfDirectory(at: directory.resolvingSymlinksInPath(), includingPropertiesForKeys: [.isDirectoryKey], options: [])
+            let urls = try FileManager.default.contentsOfDirectory(at: directory.resolvingSymlinksInPath(), includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [])
             let entries = urls.map { url -> RemoteEntry in
-                let isDirectory = (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                let isDirectory = values?.isSymbolicLink == true
+                    ? ((try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false)
+                    : (values?.isDirectory ?? false)
                 return RemoteEntry(name: url.lastPathComponent, directory: isDirectory)
             }.sorted { left, right in
                 if left.directory != right.directory { return left.directory }
@@ -281,7 +284,6 @@ struct FilePreview: Sendable {
     let project: Project
     @Published var directory: String
     @Published var entries: [RemoteEntry] = []
-    @Published var preview: FilePreview?
     @Published var selectedPath: String?
     @Published var search = ""
     @Published var renderMarkdown = true
@@ -295,7 +297,6 @@ struct FilePreview: Sendable {
     private var gitRefreshPending = false
     private var listingCache = DirectoryListingCache()
     private var requestID = UUID()
-    private var previewCancellation: PreviewCancellation?
 
     func download(path: String, folder: Bool = false) {
         guard !downloading else { return }
@@ -355,21 +356,22 @@ struct FilePreview: Sendable {
     func invalidateListings() { listingCache.removeAll() }
 
     func load(_ path: String, force: Bool = false) {
-        previewCancellation?.cancel()
         guard FileBrowserIO.containsPath(path, in: project.path) else { return }
         refreshGitStatus(force: force)
         requestID = UUID()
         let request = requestID
         loading = true
         error = ""
-        preview = nil
         selectedPath = nil
+        let previous = listingCache.previousValue(for: path)
         if !force, let listing = listingCache.value(for: path) {
             directory = listing.path
             entries = listing.entries
             loading = false
             return
         }
+        directory = path
+        entries = previous?.entries ?? []
         let project = self.project
         Task.detached { [weak self] in
             let (listing, failure) = FileBrowserIO.listing(project, path: path)
@@ -387,75 +389,14 @@ struct FilePreview: Sendable {
     }
 
     func show(path: String, name: String) {
-        previewCancellation?.cancel()
-        let cancellation = PreviewCancellation()
-        previewCancellation = cancellation
-        requestID = UUID()
-        let request = requestID
-        loading = true
-        error = ""
+        // The shared preview owns loading and cancellation; selecting a file does no I/O.
+        guard selectedPath != path else { return }
         selectedPath = path
-        preview = nil
-        let project = self.project
-        Task.detached { [weak self] in
-            if FilePreview.isMovie(name) {
-                do {
-                    let media = try MediaPreviewFile.load(project: project, path: path, cancellation: cancellation)
-                    await MainActor.run {
-                        guard let self, self.requestID == request else { return }
-                        self.loading = false
-                        self.preview = FilePreview(media: media, name: name, path: path, data: Data(), isImage: false)
-                    }
-                } catch {
-                    let message = error.localizedDescription
-                    await MainActor.run {
-                        guard let self, self.requestID == request else { return }
-                        self.loading = false; self.error = message
-                    }
-                }
-                return
-            }
-            let (data, failure) = Command.fileData(project, path: path, cancellation: cancellation)
-            let content = data.map { PreviewContent(data: $0, extension: URL(fileURLWithPath: name).pathExtension.lowercased()) }
-            await MainActor.run {
-                guard let self, self.requestID == request else { return }
-                self.loading = false
-                self.error = failure
-                if let data {
-                    let imageTypes: Set<String> = ["png", "jpg", "jpeg", "gif", "tiff", "tif", "bmp", "heic", "webp"]
-                    let image = imageTypes.contains(URL(fileURLWithPath: name).pathExtension.lowercased())
-                    self.preview = FilePreview(name: name, path: path, data: data, isImage: image, content: content)
-                }
-            }
-        }
-    }
-}
-
-private struct FilePathHoverTarget {
-    let path: String
-    let bounds: Anchor<CGRect>
-}
-private struct FilePathHoverPreference: PreferenceKey {
-    static var defaultValue: [String: FilePathHoverTarget] { [:] }
-    static func reduce(value: inout [String: FilePathHoverTarget], nextValue: () -> [String: FilePathHoverTarget]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
-    }
-}
-private extension View {
-    func filePathHover(_ path: String, id: String, hovered: Binding<String?>) -> some View {
-        self.contentShape(Rectangle())
-            .onHover { inside in
-                if inside { hovered.wrappedValue = id }
-                else if hovered.wrappedValue == id { hovered.wrappedValue = nil }
-            }
-            .anchorPreference(key: FilePathHoverPreference.self, value: .bounds) { [id: FilePathHoverTarget(path: path, bounds: $0)] }
-            .accessibilityHint(path)
     }
 }
 
 struct FilesPane: View {
     @ObservedObject var browser: FileBrowserModel
-    @State private var hoveredPathID: String?
     @State private var linkedPath: String?
     @State private var commitMessage = ""
     @State private var showingCommit = false
@@ -467,7 +408,22 @@ struct FilesPane: View {
         return browser.entries.filter { $0.name.localizedCaseInsensitiveContains(browser.search) }
     }
 
+    private var changedEntries: Set<String> {
+        var result = browser.uncommittedPaths
+        for path in browser.uncommittedPaths {
+            var parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
+            while FileBrowserIO.containsPath(parent, in: browser.directory) {
+                result.insert(parent)
+                let next = URL(fileURLWithPath: parent).deletingLastPathComponent().path
+                if next == parent { break }
+                parent = next
+            }
+        }
+        return result
+    }
+
     var body: some View {
+        let changed = changedEntries
         HSplitView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 6) {
@@ -475,7 +431,7 @@ struct FilesPane: View {
                         .buttonStyle(DeskButtonStyle(compact: true)).disabled(!browser.canGoUp).help("Parent folder")
                     Text(browser.directory == browser.project.path ? browser.project.name : URL(fileURLWithPath: browser.directory).lastPathComponent)
                         .font(DeskTypography.controlLabel).lineLimit(1)
-                        .filePathHover(fullPath(browser.directory), id: "folder", hovered: $hoveredPathID)
+                        .help(fullPath(browser.directory))
                     Spacer(minLength: 0)
                     Button { browser.load(browser.directory, force: true) } label: { Image(systemName: "arrow.clockwise") }
                         .buttonStyle(DeskButtonStyle(compact: true)).help("Refresh files")
@@ -521,7 +477,7 @@ struct FilesPane: View {
                                     Text(entry.name).font(DeskTypography.control).lineLimit(1)
                                     Spacer()
                                     if entry.directory { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(DeskStyle.muted) }
-                                    if FileBrowserIO.isUncommitted(path, directory: entry.directory, changes: browser.uncommittedPaths) {
+                                    if changed.contains(path) {
                                         Circle().fill(Color.gray).frame(width: 5, height: 5)
                                             .help("Uncommitted changes").accessibilityLabel("Uncommitted changes")
                                     }
@@ -529,7 +485,7 @@ struct FilesPane: View {
                                     .background(browser.selectedPath == path ? DeskStyle.raised : Color.clear,
                                                 in: RoundedRectangle(cornerRadius: 4))
                             }.buttonStyle(.plain)
-                                .filePathHover(fullPath(path), id: "file:" + path, hovered: $hoveredPathID)
+                                .help(fullPath(path))
                                 .contextMenu {
                                     if !entry.directory {
                                         Button("Download to Downloads") { browser.download(path: path) }.disabled(browser.downloading)
@@ -577,27 +533,6 @@ struct FilesPane: View {
             }
         }
         .task { browser.refreshGitStatus() }
-        .onChange(of: browser.directory) { _, _ in hoveredPathID = nil }
-        .onDisappear { hoveredPathID = nil }
-        .overlayPreferenceValue(FilePathHoverPreference.self) { targets in
-            GeometryReader { geometry in
-                if let id = hoveredPathID, let target = targets[id] {
-                    let bounds = geometry[target.bounds]
-                    let width = min(560, max(180, geometry.size.width - 24))
-                    Text(target.path)
-                        .font(DeskTypography.caption).foregroundStyle(DeskStyle.accent)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 11).padding(.vertical, 8)
-                        .frame(width: width, alignment: .leading)
-                        .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: DeskRadius.control))
-                        .overlay(RoundedRectangle(cornerRadius: DeskRadius.control).strokeBorder(DeskStyle.edge))
-                        .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
-                        .offset(x: min(max(8, bounds.minX), max(8, geometry.size.width - width - 12)),
-                                y: max(8, min(bounds.maxY + 5, geometry.size.height - 110)))
-                        .allowsHitTesting(false)
-                }
-            }.allowsHitTesting(false)
-        }
     }
 
     private func runGit(_ arguments: [String]) {
@@ -624,52 +559,13 @@ struct FilesPane: View {
     }
 
     @ViewBuilder private var previewPane: some View {
-        if let preview = browser.preview {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text(preview.name).font(.system(size: 13, weight: .semibold)).filePathHover(fullPath(preview.path), id: "preview", hovered: $hoveredPathID)
-                    Spacer()
-                    if ["md", "markdown"].contains(URL(fileURLWithPath: preview.name).pathExtension.lowercased()) {
-                        DeskSegmented(selection: $browser.renderMarkdown, options: [.init(value: true, title: "Preview"), .init(value: false, title: "Source")])
-                            .frame(width: 170)
-                    }
-                    OpenPreviewWindowButton(project: browser.project, path: preview.path)
-                    FileCopyButton(project: browser.project, path: preview.path)
-                    Button { browser.download(path: preview.path) } label: { Label("Download", systemImage: "arrow.down.to.line") }
-                        .buttonStyle(DeskButtonStyle()).disabled(browser.downloading)
-                    if preview.media == nil {
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(preview.data.count), countStyle: .file))
-                            .font(.caption).foregroundStyle(DeskStyle.muted)
-                    }
-                }.padding(15)
-                Rectangle().fill(DeskStyle.edge).frame(height: 1)
-                if let media = preview.media {
-                    DeskMoviePlayer(media: media).id(media.url)
-                } else if preview.isImage, let image = preview.content?.image {
-                    DeskZoomableImage(image: image, animated: preview.isGIF).id(preview.path)
-                } else if let text = preview.content?.text {
-                    if browser.renderMarkdown,
-                       ["md", "markdown"].contains(URL(fileURLWithPath: preview.name).pathExtension.lowercased()) {
-                        MarkdownPreview(source: String(text.prefix(300_000)), linksFilePaths: true).equatable()
-                            .environment(\.openURL, OpenURLAction { url in
-                                let resolved = AgentFileLink.relativeLink(url, document: preview.path, project: browser.project)
-                                guard let path = AgentFileLink.path(resolved, project: browser.project) else { return .systemAction }
-                                linkedPath = path; return .handled
-                            })
-                    } else {
-                        ScrollView([.horizontal, .vertical]) {
-                            let shown = String(text.prefix(300_000))
-                            Text(shown)
-                                .font(DeskTypography.code)
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
-                                .textSelection(.enabled).padding(18)
-                        }
-                    }
-                } else {
-                    ContentUnavailableView("Preview unavailable", systemImage: "doc", description: Text("This file format cannot be shown here."))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
+        if let path = browser.selectedPath {
+            AgentFilePreviewContent(project: browser.project, path: path, openLink: { url in
+                guard let path = AgentFileLink.path(url, project: browser.project) else { return .systemAction }
+                linkedPath = path; return .handled
+            }, markdownPreview: $browser.renderMarkdown,
+               download: { browser.download(path: path) }, downloading: browser.downloading)
+                .id(path).padding(10)
         } else {
             Text("Select a file")
                 .font(DeskTypography.code)

@@ -1,6 +1,19 @@
 import Foundation
 
 struct TeXDocumentSource: Codable, Hashable, Sendable {
+    static let editableExtensions: Set<String> = Set(("tex ltx bib bst sty cls clo cfg def fd bbx cbx lbx ist tikz pgf dtx ins texi texinfo "
+        + "txt md markdown rst csv tsv dat xml json yaml yml toml ini rc latexmkrc lua py sh pl r gnuplot svg eps ps asy mp mps pro xmp map enc "
+        + "log aux bbl blg toc out lof lot idx ind ilg acn acr glg gls glo nlo nls alg table vrb snm nav").split(separator: " ").map(String.init)).union([""])
+
+    var isCompilable: Bool { ["tex", "ltx"].contains(URL(fileURLWithPath: path).pathExtension.lowercased()) }
+
+    static func decodeText(_ data: Data) throws -> String {
+        guard data.count <= 15_000_000, !data.contains(0), let text = String(data: data, encoding: .utf8) else {
+            throw ResearchError.message("Choose a UTF-8 text file smaller than 15 MB.")
+        }
+        return text
+    }
+
     var host = ""
     let path: String
     let root: String
@@ -11,9 +24,9 @@ struct TeXDocumentSource: Codable, Hashable, Sendable {
 
     func validate() throws {
         guard path.hasPrefix("/"), root.hasPrefix("/"), FileBrowserIO.containsPath(path, in: root),
-              URL(fileURLWithPath: path).pathExtension.lowercased() == "tex",
+              Self.editableExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased()),
               !isRemote || (!host.hasPrefix("-") && host.range(of: #"^[a-zA-Z0-9._@-]+$"#, options: .regularExpression) != nil) else {
-            throw ResearchError.message("Choose a TeX file inside the selected project folder.")
+            throw ResearchError.message("Choose a LaTeX project text file inside the selected project folder.")
         }
     }
 }
@@ -139,8 +152,7 @@ finally:
     func read(_ source: TeXDocumentSource) throws -> String {
         try source.validate()
         let data = try transport.run(host: source.host, script: Self.readScript, arguments: [source.root, source.path], input: nil)
-        guard let text = String(data: data, encoding: .utf8) else { throw ResearchError.message("TeX source must be UTF-8 text.") }
-        return text
+        return try TeXDocumentSource.decodeText(data)
     }
 
     func write(_ source: TeXDocumentSource, text: String, expected: String) throws {

@@ -36,6 +36,11 @@ struct NoteCommentJump {
 }
 
 final class CommentTextView: NSTextView {
+    var citationCompletion = false
+    override var rangeForUserCompletion: NSRange {
+        if citationCompletion, let range = TeXCitations.completionRange(in: string, caret: selectedRange().location) { return range }
+        return super.rangeForUserCompletion
+    }
     var addComment: ((NSRange) -> Void)?
     var openComment: ((UUID) -> Void)?
     var comments: [NoteComment] = []

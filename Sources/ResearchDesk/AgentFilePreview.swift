@@ -202,6 +202,11 @@ struct AgentFilePreviewContent: View {
     let path: String
     let openLink: (URL) -> OpenURLAction.Result
     var allowsNewWindow = true
+    var markdownPreview: Binding<Bool>?
+    var download: (() -> Void)?
+    var downloading = false
+    @State private var rendersMarkdown = true
+    private var markdownMode: Binding<Bool> { markdownPreview ?? $rendersMarkdown }
     @State private var content: PreviewContent?
     @State private var html: ArtifactHTMLFile?
     @State private var pdf: PDFDocument?
@@ -217,8 +222,17 @@ struct AgentFilePreviewContent: View {
             HStack {
                 Text(URL(fileURLWithPath: path).lastPathComponent).font(.caption).lineLimit(1).help(path)
                 Spacer()
+                if ["md", "markdown"].contains(ext) {
+                    DeskSegmented(selection: markdownMode, options: [.init(value: true, title: "Preview"), .init(value: false, title: "Source")])
+                        .frame(width: 170)
+                }
                 if allowsNewWindow { OpenPreviewWindowButton(project: project, path: path) }
                 FileCopyButton(project: previewProject, path: path)
+                if let download {
+                    Button(action: download) { Image(systemName: "arrow.down.to.line") }
+                        .buttonStyle(DeskButtonStyle(compact: true)).disabled(downloading)
+                        .help("Download file").accessibilityLabel("Download file")
+                }
                 Button { revision += 1 } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(DeskButtonStyle(compact: true))
             }.padding(.bottom, 10)
             if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -234,7 +248,7 @@ struct AgentFilePreviewContent: View {
             } else if let image = content?.image {
                 DeskZoomableImage(image: image, animated: ext == "gif").id(path)
             } else if let text = content?.text {
-                if ["md", "markdown"].contains(ext) {
+                if markdownMode.wrappedValue, ["md", "markdown"].contains(ext) {
                     MarkdownPreview(source: text, rendersTables: true, linksFilePaths: true).equatable()
                         .environment(\.openURL, OpenURLAction { url in
                             openLink(AgentFileLink.relativeLink(url, document: path, project: project))

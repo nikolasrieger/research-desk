@@ -347,6 +347,7 @@ struct NotesEditor: NSViewRepresentable {
     var isEditable = true
     var showsLineNumbers = false
     var accessibilityLabel = "Project notes Markdown"
+    var citationKeys: [String] = []
     var comments: [NoteComment] = []
     var activeComment: UUID?
     var commentJump: NoteCommentJump?
@@ -394,7 +395,7 @@ struct NotesEditor: NSViewRepresentable {
         editor.setAccessibilityLabel(accessibilityLabel)
         if editor.string != text { editor.string = text }
         (scroll.verticalRulerView as? SourceLineNumberRuler)?.refresh()
-        if let editor = editor as? CommentTextView { editor.comments = comments }
+        if let editor = editor as? CommentTextView { editor.comments = comments; editor.citationCompletion = !citationKeys.isEmpty }
         editor.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: (text as NSString).length))
         for comment in comments where !comment.resolved {
             if let range = comment.range, NSMaxRange(range) <= (text as NSString).length {
@@ -434,6 +435,7 @@ struct NotesEditor: NSViewRepresentable {
         var lastJump: UUID?
         var lastRequest: UUID?
         var lastInsertion: UUID?
+        private var offeringCompletion = false
         init(_ parent: NotesEditor) { self.parent = parent }
         @MainActor func perform(_ request: NoteFindRequest, in editor: NSTextView) {
             var ranges = NoteSearch.ranges(in: editor.string, query: request.query)
@@ -470,9 +472,27 @@ struct NotesEditor: NSViewRepresentable {
             let range = editor.selectedRange()
             DispatchQueue.main.async { [weak self] in self?.parent.selection.wrappedValue = range }
         }
+        func textView(_ textView: NSTextView, completions words: [String], forPartialWordRange charRange: NSRange, indexOfSelectedItem index: UnsafeMutablePointer<Int>?) -> [String] {
+            guard !parent.citationKeys.isEmpty,
+                  TeXCitations.completionRange(in: textView.string, caret: textView.selectedRange().location) != nil else { return words }
+            let prefix = (textView.string as NSString).substring(with: charRange)
+            index?.pointee = 0
+            return parent.citationKeys.filter { $0.lowercased().hasPrefix(prefix.lowercased()) }
+        }
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView, parent.text != editor.string else { return }
             parent.text = editor.string
+            if !offeringCompletion, !parent.citationKeys.isEmpty,
+               TeXCitations.completionRange(in: editor.string, caret: editor.selectedRange().location) != nil {
+                let value = editor.string, caret = editor.selectedRange()
+                DispatchQueue.main.async { [weak self, weak editor] in
+                    guard let self, let editor, editor.window?.firstResponder === editor,
+                          editor.string == value, editor.selectedRange() == caret else { return }
+                    self.offeringCompletion = true
+                    editor.complete(nil)
+                    self.offeringCompletion = false
+                }
+            }
         }
     }
 }

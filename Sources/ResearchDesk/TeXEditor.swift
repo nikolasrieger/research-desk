@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct TeXBuildResult: Sendable {
     let pdf: Data?
     let log: String
+    var warnings: [String] = []
 }
 
 enum TeXCompiler {
@@ -56,12 +57,21 @@ enum TeXCompiler {
         return "LaTeX did not produce a readable PDF. See the complete output below."
     }
 
+    static func referenceWarnings(latexLog: String, bibliographyLog: String) -> [String] {
+        let missing = TeXCitations.matches(#"I didn't find a database entry for "([^"]+)""#, in: bibliographyLog)
+        let undefined = TeXCitations.matches(#"Citation [`']([^`']+)'\s+(?:on page\s+\S+\s+)?undefined"#, in: latexLog)
+        let keys = Array(Set(missing + undefined)).sorted()
+        guard !keys.isEmpty else { return [] }
+        return ["Unresolved citations: " + keys.joined(separator: ", ") + ". Check that each key has an entry in the document's bibliography."]
+    }
+
     private static func readLog(_ url: URL) -> String {
         (try? Data(contentsOf: url)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
     private static func run(_ executable: URL, arguments: [String], directory: URL, output: FileHandle,
-                            logURL: URL, progress: (@Sendable (String) async -> Void)?) async throws -> Int32 {
+                            logURL: URL, progress: (@Sendable (String) async -> Void)?,
+                            searchDirectory: URL? = nil) async throws -> Int32 {
         try output.write(contentsOf: Data("\n— \(executable.lastPathComponent) —\n".utf8))
         let process = Process()
         process.executableURL = executable
@@ -69,6 +79,11 @@ enum TeXCompiler {
         process.currentDirectoryURL = directory
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = directories.joined(separator: ":")
+        if let searchDirectory {
+            for key in ["BIBINPUTS", "BSTINPUTS"] {
+                environment[key] = searchDirectory.path + "//:" + (environment[key] ?? "")
+            }
+        }
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output; process.standardError = output
@@ -100,7 +115,7 @@ enum TeXCompiler {
         }
     }
 
-    static func compile(_ source: URL, compiler: URL? = nil,
+    static func compile(_ source: URL, compiler: URL? = nil, bibtex: URL? = nil,
                         progress: (@Sendable (String) async -> Void)? = nil) async throws -> TeXBuildResult {
         let text = try String(contentsOf: source, encoding: .utf8)
         let postScript = requiresPostScript(text)
@@ -128,6 +143,8 @@ enum TeXCompiler {
             if !transcript.isEmpty {
                 log += "\nFull LaTeX transcript:\n" + transcript
             }
+            let bibliographyLog = readLog(output.appendingPathComponent(base + ".blg"))
+            if !bibliographyLog.isEmpty { log += "\nBibTeX transcript:\n" + bibliographyLog }
             return log
         }
         func failed(_ status: Int32) -> TeXBuildResult {
@@ -135,11 +152,29 @@ enum TeXCompiler {
             return TeXBuildResult(pdf: nil, log: failureSummary(log, status: status) + "\n\n" + log)
         }
         do {
-            let passes = executable.lastPathComponent == "latexmk" ? 1 : 2
-            for _ in 0..<passes {
-                let arguments = (passes == 1 ? ["-pdf"] : []) + ["-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", "-file-line-error", "-output-directory=\(output.path)", source.path]
-                let status = try await run(executable, arguments: arguments, directory: directory, output: logHandle, logURL: logURL, progress: progress)
-                if status != 0 { return failed(status) }
+            let managed = executable.lastPathComponent == "latexmk"
+            let arguments = (managed ? ["-pdf", "-bibtex"] : []) + ["-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", "-file-line-error", "-output-directory=\(output.path)", source.path]
+            let firstStatus = try await run(executable, arguments: arguments, directory: directory, output: logHandle, logURL: logURL, progress: progress)
+            if firstStatus != 0 { return failed(firstStatus) }
+            if !managed {
+                // Read generated auxiliary files so bibliographies in included TeX files work too.
+                let auxiliaryFiles = FileManager.default.enumerator(at: output, includingPropertiesForKeys: nil)
+                let needsBibTeX = auxiliaryFiles?.allObjects.compactMap { $0 as? URL }
+                    .filter { $0.pathExtension == "aux" }
+                    .contains { readLog($0).contains("\\bibdata{") } ?? false
+                if needsBibTeX {
+                    guard let bibliographyTool = bibtex ?? tool("bibtex") else {
+                        return TeXBuildResult(pdf: nil, log: "BibTeX is required for this document but was not found. Install the TeX Live package bibtex, then compile again.\n\n" + collectedLog())
+                    }
+                    let status = try await run(bibliographyTool, arguments: ["./" + base + ".aux"], directory: output,
+                                               output: logHandle, logURL: logURL, progress: progress, searchDirectory: directory)
+                    if status != 0 { return TeXBuildResult(pdf: nil, log: "BibTeX failed.\n\n" + collectedLog()) }
+                }
+                // Two passes after BibTeX resolve both citations and cross-references.
+                for _ in 0..<(needsBibTeX ? 2 : 1) {
+                    let status = try await run(executable, arguments: arguments, directory: directory, output: logHandle, logURL: logURL, progress: progress)
+                    if status != 0 { return failed(status) }
+                }
             }
             if let dvips, let ghostscript {
                 let dvi = output.appendingPathComponent(base + ".dvi")
@@ -153,7 +188,9 @@ enum TeXCompiler {
             let log = readLog(logURL)
             let pdf = try? Data(contentsOf: output.appendingPathComponent(base + ".pdf"))
             guard let pdf else { return TeXBuildResult(pdf: nil, log: failureSummary(collectedLog()) + "\n\n" + collectedLog()) }
-            return TeXBuildResult(pdf: pdf, log: log)
+            let warnings = referenceWarnings(latexLog: readLog(output.appendingPathComponent(base + ".log")),
+                                             bibliographyLog: readLog(output.appendingPathComponent(base + ".blg")))
+            return TeXBuildResult(pdf: pdf, log: log, warnings: warnings)
         } catch {
             return TeXBuildResult(pdf: nil, log: error.localizedDescription + "\n\n" + collectedLog())
         }
@@ -165,8 +202,22 @@ private struct TeXCommentSnapshot: Codable {
     let comments: [NoteComment]
 }
 
+struct TeXEditorTab: Codable, Identifiable {
+    var source: TeXDocumentSource
+    var text: String
+    var savedText: String
+    var comments: [NoteComment]
+    var id: String { source.identity }
+    var dirty: Bool { text != savedText }
+}
+
 @MainActor
 final class TeXEditorModel: ObservableObject {
+    @Published private(set) var tabs: [TeXEditorTab] = []
+    @Published private(set) var citationKeys: [String] = []
+    private var citationTask: Task<Void, Never>?
+    private var tabPDFs: [String: PDFDocument] = [:]
+    private var tabLogs: [String: String] = [:]
     @Published var text = ""
     @Published private(set) var source: TeXDocumentSource?
     var file: URL? { source.map { URL(fileURLWithPath: $0.path) } }
@@ -197,6 +248,7 @@ final class TeXEditorModel: ObservableObject {
     private var build: Task<Void, Never>?
     var busy: Bool { compiling || opening || saving }
     var dirty: Bool { text != savedText }
+    var canCompile: Bool { source?.isCompilable == true }
 
     init(defaults: UserDefaults = UserDefaults(suiteName: WorkspaceStorage.domain) ?? .standard,
          initialDirectory: URL? = nil, projectID: UUID? = nil, project: Project? = nil,
@@ -207,6 +259,15 @@ final class TeXEditorModel: ObservableObject {
         self.project = project
         self.remoteIO = remoteIO
         if let projectID {
+            let key = "texTabs:" + projectID.uuidString
+            if let data = defaults.data(forKey: key), let restored = try? JSONDecoder().decode([TeXEditorTab].self, from: data) {
+                tabs = restored.filter { (try? $0.source.validate()) != nil }
+                let selected = defaults.string(forKey: key + ".selected")
+                if let tab = tabs.first(where: { $0.id == selected }) ?? tabs.first {
+                    activate(tab)
+                }
+                return
+            }
             if let data = defaults.data(forKey: "texProjectSource:" + projectID.uuidString),
                let restored = try? JSONDecoder().decode(TeXDocumentSource.self, from: data) {
                 if restored.isRemote { Task { await openSource(restored) } }
@@ -217,6 +278,76 @@ final class TeXEditorModel: ObservableObject {
         }
     }
 
+    private var tabsKey: String? { projectID.map { "texTabs:" + $0.uuidString } }
+
+    private func rememberTab() {
+        guard !loadingComments, let source else { return }
+        let tab = TeXEditorTab(source: source, text: text, savedText: savedText, comments: comments)
+        if let index = tabs.firstIndex(where: { $0.id == tab.id }) { tabs[index] = tab }
+        else { tabs.append(tab) }
+        tabPDFs[source.identity] = document
+        tabLogs[source.identity] = log
+        persistTabs()
+    }
+
+    private func persistTabs() {
+        guard let key = tabsKey else { return }
+        if let data = try? JSONEncoder().encode(tabs) { defaults.set(data, forKey: key) }
+        defaults.set(source?.identity, forKey: key + ".selected")
+    }
+
+    private func activate(_ tab: TeXEditorTab) {
+        loadingComments = true
+        source = tab.source; text = tab.text; savedText = tab.savedText; comments = tab.comments
+        activeComment = nil; commentJump = nil; findRequest = nil
+        document = tabPDFs[tab.id]; log = tabLogs[tab.id] ?? ""
+        loadingComments = false
+        persistTabs()
+        refreshCitations()
+    }
+
+    func selectTab(_ id: String) {
+        guard !busy, id != source?.identity else { return }
+        rememberTab()
+        if let tab = tabs.first(where: { $0.id == id }) { activate(tab) }
+    }
+
+    func closeTab(_ id: String) {
+        guard !busy else { return }
+        rememberTab()
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if tabs[index].dirty {
+            let alert = NSAlert()
+            alert.messageText = "Close without saving changes to \(tabs[index].source.name)?"
+            alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Discard changes")
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
+        tabs.remove(at: index); tabPDFs.removeValue(forKey: id); tabLogs.removeValue(forKey: id)
+        if source?.identity == id {
+            if !tabs.isEmpty { activate(tabs[min(index, tabs.count - 1)]) }
+            else {
+                loadingComments = true
+                source = nil; text = ""; savedText = ""; comments = []; document = nil; log = ""; citationKeys = []
+                loadingComments = false
+                citationTask?.cancel()
+            }
+        }
+        persistTabs()
+    }
+
+    func refreshCitations() {
+        citationTask?.cancel()
+        citationKeys = []
+        guard let source, source.isCompilable else { return }
+        let text = text, io = remoteIO
+        let drafts = Dictionary(uniqueKeysWithValues: tabs.filter { $0.source.host == source.host && $0.source.path.hasSuffix(".bib") }.map { ($0.source.path, $0.text) })
+        citationTask = Task {
+            let keys = await Task.detached { TeXCitations.load(source: source, text: text, io: io, bibliographyDrafts: drafts) }.value
+            guard !Task.isCancelled, self.source == source else { return }
+            citationKeys = keys
+        }
+    }
+
     private func commentKey(for source: TeXDocumentSource) -> String {
         if source.isRemote { return "texSSHComments:" + source.identity }
         return "texFileComments:" + URL(fileURLWithPath: source.path).standardizedFileURL.resolvingSymlinksInPath().absoluteString
@@ -224,6 +355,7 @@ final class TeXEditorModel: ObservableObject {
 
     private func persistComments() {
         guard !loadingComments, let source else { return }
+        rememberTab()
         guard !comments.isEmpty else { defaults.removeObject(forKey: commentKey(for: source)); return }
         do {
             defaults.set(try JSONEncoder().encode(TeXCommentSnapshot(text: text, comments: comments)), forKey: commentKey(for: source))
@@ -231,6 +363,10 @@ final class TeXEditorModel: ObservableObject {
     }
 
     private func accept(_ source: TeXDocumentSource, contents: String) throws {
+        rememberTab()
+        if let tab = tabs.first(where: { $0.source == source && $0.dirty }) {
+            activate(tab); return
+        }
         let snapshot = try defaults.data(forKey: commentKey(for: source)).map {
             try JSONDecoder().decode(TeXCommentSnapshot.self, from: $0)
         }
@@ -241,6 +377,8 @@ final class TeXEditorModel: ObservableObject {
         loadingComments = false
         persistComments()
         document = nil; log = ""
+        rememberTab()
+        refreshCitations()
         if let projectID {
             defaults.set(try JSONEncoder().encode(source), forKey: "texProjectSource:" + projectID.uuidString)
             if !source.isRemote { defaults.set(source.path, forKey: "texProjectFile:" + projectID.uuidString) }
@@ -251,11 +389,16 @@ final class TeXEditorModel: ObservableObject {
         let root = initialDirectory.flatMap { FileBrowserIO.containsPath(url.path, in: $0.path) ? $0.path : nil } ?? url.deletingLastPathComponent().path
         let source = TeXDocumentSource(path: url.path, root: root)
         try source.validate()
-        try accept(source, contents: String(contentsOf: url, encoding: .utf8))
+        try accept(source, contents: TeXDocumentSource.decodeText(Data(contentsOf: url)))
     }
 
     func openSource(_ source: TeXDocumentSource) async {
         guard !busy else { return }
+        pickerError = ""
+        rememberTab()
+        if let tab = tabs.first(where: { $0.source == source && $0.dirty }) {
+            activate(tab); showPicker = false; return
+        }
         opening = true
         defer { opening = false }
         do {
@@ -263,7 +406,7 @@ final class TeXEditorModel: ObservableObject {
             let io = remoteIO
             let contents = try await Task.detached {
                 if source.isRemote { return try io.read(source) }
-                return try String(contentsOf: URL(fileURLWithPath: source.path), encoding: .utf8)
+                return try TeXDocumentSource.decodeText(Data(contentsOf: URL(fileURLWithPath: source.path)))
             }.value
             try accept(source, contents: contents)
             showPicker = false
@@ -300,18 +443,6 @@ final class TeXEditorModel: ObservableObject {
     func requestOpen() {
         guard !busy else { return }
         Task {
-            if dirty {
-                let alert = NSAlert()
-                alert.messageText = "Save changes to your TeX file?"
-                alert.addButton(withTitle: "Save")
-                alert.addButton(withTitle: "Cancel")
-                alert.addButton(withTitle: "Discard")
-                switch alert.runModal() {
-                case .alertFirstButtonReturn: guard await saveSource() else { return }
-                case .alertThirdButtonReturn: break
-                default: return
-                }
-            }
             pickerError = ""
             showPicker = true
         }
@@ -322,10 +453,12 @@ final class TeXEditorModel: ObservableObject {
         do {
             let url = URL(fileURLWithPath: source.path)
             guard try String(contentsOf: url, encoding: .utf8) == savedText else {
-                throw ResearchError.message("The file changed on disk. Your edits are still in the editor. Reopen the file to review its current version before saving.")
+                throw ResearchError.message("The file changed on disk. Your edits are still in the editor. Close and reopen the tab to review its current version before saving.")
             }
             try text.write(to: url, atomically: true, encoding: .utf8)
             savedText = text
+            rememberTab()
+            refreshCitations()
             return true
         } catch { fail(error); return false }
     }
@@ -344,17 +477,48 @@ final class TeXEditorModel: ObservableObject {
         do {
             try await Task.detached { try io.write(source, text: value, expected: previous) }.value
             savedText = value
+            rememberTab()
+            refreshCitations()
             return true
         } catch { fail(error); return false }
     }
 
+    /// Save support-file drafts before snapshotting so a build uses the open bibliography and styles.
+    @discardableResult func saveBundleDrafts() async -> Bool {
+        guard let source, source.isCompilable else { return false }
+        if dirty, !(await persistSource()) { return false }
+        rememberTab()
+        let pending = tabs.filter { $0.dirty && $0.source.host == source.host && FileBrowserIO.containsPath($0.source.path, in: source.root) }
+        let io = remoteIO
+        for tab in pending {
+            do {
+                try await Task.detached {
+                    if tab.source.isRemote { try io.write(tab.source, text: tab.text, expected: tab.savedText) }
+                    else {
+                        let url = URL(fileURLWithPath: tab.source.path)
+                        guard try String(contentsOf: url, encoding: .utf8) == tab.savedText else {
+                            throw ResearchError.message("The file changed on disk: " + tab.source.name + ". Its draft is still open; close and reopen the tab to review the disk version.")
+                        }
+                        try tab.text.write(to: url, atomically: true, encoding: .utf8)
+                    }
+                }.value
+                if let index = tabs.firstIndex(where: { $0.id == tab.id }) { tabs[index].savedText = tab.text }
+            } catch {
+                fail(error); persistTabs(); return false
+            }
+        }
+        persistTabs()
+        refreshCitations()
+        return true
+    }
+
     func compile() {
-        guard !busy, let source else { return }
+        guard !busy, let source, source.isCompilable else { return }
         compiling = true; log = dirty ? "Saving source…" : "Preparing TeX inputs…"
         let io = remoteIO, value = text
         build = Task {
             defer { compiling = false }
-            if dirty, !(await persistSource()) { return }
+            guard await saveBundleDrafts() else { return }
             log = source.isRemote ? "Downloading TeX inputs from \(source.host)…" : "Preparing TeX inputs…"
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ResearchDesk-TeX-Project-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: folder) }
@@ -371,7 +535,9 @@ final class TeXEditorModel: ObservableObject {
                 guard let data = result.pdf, let pdf = PDFDocument(data: data) else {
                     log = "Build failed.\n" + result.log; return
                 }
-                document = pdf; log = "Compiled on this MacBook.\n" + result.log
+                document = pdf
+                let heading = result.warnings.isEmpty ? "Compiled on this MacBook." : "Compiled with reference warnings."
+                log = ([heading] + result.warnings + [result.log]).joined(separator: "\n\n")
                 commentsVisible = false
             } catch { fail(error) }
         }
@@ -397,27 +563,29 @@ struct TeXEditorPane: View {
     @FocusState private var searchFocused: Bool
     var body: some View {
         VStack(spacing: 0) {
+            tabBar
             toolbar
             Divider().overlay(DeskStyle.edge)
             if model.showFind { findBar }
             if model.file == nil && !model.opening {
                 VStack(spacing: 16) {
                     Image(systemName: "doc.text").font(.system(size: 36, weight: .light)).foregroundStyle(DeskStyle.muted)
-                    Text("Open a TeX document").font(DeskTypography.detailTitle)
-                    Text("Choose a file from this MacBook or a project SSH connection.")
+                    Text("Open a LaTeX project file").font(DeskTypography.detailTitle)
+                    Text("Edit TeX, bibliography, style, and other project text files from this MacBook or SSH.")
                         .font(DeskTypography.control).foregroundStyle(DeskStyle.muted)
-                    Button("Open TeX…", action: model.requestOpen).buttonStyle(DeskButtonStyle(prominent: true))
+                    Button("Open file…", action: model.requestOpen).buttonStyle(DeskButtonStyle(prominent: true))
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 GeometryReader { geometry in
                 HStack(spacing: 0) {
                     NotesEditor(text: Binding(get: { model.text }, set: model.setText), findRequest: model.findRequest,
                                 isEditable: model.file != nil && !model.busy, showsLineNumbers: true, accessibilityLabel: "TeX source",
-                                comments: model.comments, activeComment: model.activeComment, commentJump: model.commentJump,
+                                citationKeys: model.citationKeys, comments: model.comments, activeComment: model.activeComment, commentJump: model.commentJump,
                                 addComment: model.addComment, selectComment: { id in
                                     model.activeComment = id; model.commentsVisible = true
                                 })
                         .id(model.source?.identity).padding(10).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                    if model.canCompile {
                     Divider().overlay(DeskStyle.edge)
                     VStack(spacing: 0) {
                         HStack {
@@ -439,14 +607,14 @@ struct TeXEditorPane: View {
                         }
                     }.frame(width: geometry.size.width * 0.48)
                         .background(DeskStyle.surface)
-
+                    }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            Group {
+            if model.canCompile || !model.log.isEmpty {
                 Divider()
                 HStack {
-                    Text("Build output").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                    Text(model.canCompile ? "Build output" : "File status").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                     if model.busy { ProgressView().controlSize(.mini) }
                     Spacer()
                 }.padding(.horizontal, 12).padding(.top, 8)
@@ -462,6 +630,30 @@ struct TeXEditorPane: View {
         .focusedSceneObject(model)
         .onChange(of: model.focusSearch) { _, _ in searchFocused = true }
         .sheet(isPresented: $model.showPicker) { TeXSourcePicker(model: model) }
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 6) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                    ForEach(model.tabs) { tab in
+                        HStack(spacing: 6) {
+                            Button { model.selectTab(tab.id) } label: {
+                                Text(tab.source.name + (tab.dirty ? " •" : ""))
+                                    .lineLimit(1).frame(maxWidth: 170)
+                            }.buttonStyle(.plain).help(tab.source.label)
+                            Button { model.closeTab(tab.id) } label: { Image(systemName: "xmark").font(.system(size: 9)) }
+                                .buttonStyle(.plain).help("Close tab").accessibilityLabel("Close " + tab.source.name)
+                        }.padding(9)
+                            .background(model.source == tab.source ? DeskStyle.raised : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: DeskRadius.control))
+                    }
+                }
+            }.scrollIndicators(.hidden)
+            Button(action: model.requestOpen) { Image(systemName: "plus") }
+                .buttonStyle(DeskButtonStyle(compact: true)).help("Open another project file")
+        }.font(DeskTypography.control).padding(.horizontal, 10).padding(.vertical, 5)
+            .background(DeskStyle.surface).disabled(model.busy)
     }
 
     private var findBar: some View {
@@ -501,7 +693,7 @@ struct TeXEditorPane: View {
         HStack(spacing: 8) {
             Button(action: model.requestOpen) { Image(systemName: "folder") }
                 .buttonStyle(DeskButtonStyle(compact: true)).disabled(model.busy)
-                .help("Open TeX file").accessibilityLabel("Open TeX file")
+                .help("Open LaTeX project file").accessibilityLabel("Open LaTeX project file")
             Text(model.source?.name ?? "TeX Editor").font(DeskTypography.controlLabel).lineLimit(1)
                 .help(model.source?.label ?? "TeX Editor")
             if model.dirty { Circle().fill(DeskStyle.highlight).frame(width: 5, height: 5).help("Unsaved changes") }
@@ -511,8 +703,8 @@ struct TeXEditorPane: View {
                 .help(model.source?.isRemote == true ? "Save source back to SSH (⌘S)" : "Save source (⌘S)")
                 .accessibilityLabel("Save")
             Button(action: model.compile) { Image(systemName: "play") }
-                .buttonStyle(DeskButtonStyle(compact: true)).disabled(model.file == nil || model.busy)
-                .help("Save and compile current source on this MacBook").accessibilityLabel("Compile")
+                .buttonStyle(DeskButtonStyle(compact: true)).disabled(!model.canCompile || model.busy)
+                .help(model.canCompile ? "Save project drafts and compile this document" : "Select a TeX document tab to compile").accessibilityLabel("Compile")
             Divider().frame(height: 18).padding(.horizontal, 3)
             Button { model.openFind(replace: false) } label: { Image(systemName: "magnifyingglass") }
                 .keyboardShortcut("f", modifiers: .command)
@@ -533,6 +725,7 @@ struct TeXEditorPane: View {
                         .padding(12).frame(width: 310, height: 440)
                 }
             Menu {
+                Button("Refresh citation suggestions") { model.refreshCitations() }.disabled(model.source == nil || model.busy)
                 Button("Export PDF…", systemImage: "square.and.arrow.up", action: model.exportPDF).disabled(model.document == nil || model.busy)
                 Button("Find and replace…") { model.openFind(replace: true) }.disabled(model.file == nil || model.busy)
             } label: { Image(systemName: "ellipsis") }
@@ -558,19 +751,24 @@ private struct TeXSourcePicker: View {
     var body: some View {
         VStack(spacing: 0) {
             if !model.pickerError.isEmpty {
-                DeskErrorBanner(message: model.pickerError, title: "Could not open TeX file").padding(12)
+                DeskErrorBanner(message: model.pickerError, title: "Could not open project file").padding(12)
             }
-            DeskFilePicker(title: "Open TeX document", host: connection?.host ?? "",
+            DeskFilePicker(title: "Open LaTeX project files", host: connection?.host ?? "",
                            initialPath: connection?.path ?? model.initialDirectory?.path ?? FileManager.default.homeDirectoryForCurrentUser.path,
-                           root: connection?.path, extensions: ["tex"], prompt: model.opening ? "Opening…" : "Open",
+                           root: connection?.path, multiple: true, extensions: TeXDocumentSource.editableExtensions, showsHiddenFiles: true, prompt: model.opening ? "Opening…" : "Open",
                            locations: labels, selectedLocation: selectedLabel,
                            selectLocation: { label in
                                locationID = connections.first { $0.host + " · " + $0.path == label }?.id ?? "local"
                            }, choose: { urls in
-                               guard let url = urls.first else { return }
-                               let localRoot = model.initialDirectory.flatMap { FileBrowserIO.containsPath(url.path, in: $0.path) ? $0.path : nil } ?? url.deletingLastPathComponent().path
-                               let source = TeXDocumentSource(host: connection?.host ?? "", path: url.path, root: connection?.path ?? localRoot)
-                               Task { await model.openSource(source) }
+                               let host = connection?.host ?? "", remoteRoot = connection?.path
+                               Task {
+                                   for url in urls {
+                                       let localRoot = model.initialDirectory.flatMap { FileBrowserIO.containsPath(url.path, in: $0.path) ? $0.path : nil } ?? url.deletingLastPathComponent().path
+                                       let source = TeXDocumentSource(host: host, path: url.path, root: remoteRoot ?? localRoot)
+                                       await model.openSource(source)
+                                       if !model.pickerError.isEmpty { model.showPicker = true; break }
+                                   }
+                               }
                            }, cancel: { model.showPicker = false })
                 .id(locationID).disabled(model.opening)
         }.background(DeskStyle.background).deskAppearance()

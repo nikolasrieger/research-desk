@@ -13,6 +13,9 @@ struct DirectoryListingCache {
         self.capacity = max(1, capacity)
         self.lifetime = lifetime
     }
+    /// Keep a previous listing visible while a stale folder refreshes in the background.
+    func previousValue(for path: String) -> RemoteListing? { entries[path]?.listing }
+
     mutating func value(for path: String, now: Date = Date()) -> RemoteListing? {
         guard let entry = entries[path] else { return nil }
         guard now.timeIntervalSince(entry.checked) < lifetime else {
