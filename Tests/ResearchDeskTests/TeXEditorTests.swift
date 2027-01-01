@@ -150,7 +150,7 @@ extension TeXEditorTests {
         let mirror = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: mirror) }
-        let files = ["paper/main.tex": "\\input{../sections/results}", "sections/results.tex": "Results",
+        let files = ["paper/main.tex": "\\input{../sections/results}\n\\bibliography{../refs/references}\n\\usepackage{../styles/local}\n\\includegraphics{../figures/plot.pdf}", "sections/results.tex": "Results",
                      "refs/references.bib": "@article{example}", "figures/plot.pdf": "figure",
                      "styles/local.sty": "style", ".git/config": "private", "data.bin": "dataset"]
         for (path, body) in files {
@@ -160,7 +160,7 @@ extension TeXEditorTests {
         }
         let source = TeXDocumentSource(host: "example.test", path: root.appendingPathComponent("paper/main.tex").path, root: root.path)
         let io = TeXRemoteIO(transport: LocalTeXRemoteTransport())
-        XCTAssertEqual(try io.read(source), "\\input{../sections/results}")
+        XCTAssertEqual(try io.read(source), files["paper/main.tex"])
         let staged = try io.snapshot(source, to: mirror)
         XCTAssertEqual(staged, mirror.appendingPathComponent("paper/main.tex"))
         for path in ["paper/main.tex", "sections/results.tex", "refs/references.bib", "figures/plot.pdf", "styles/local.sty"] {

@@ -103,7 +103,7 @@ final class FileDownloadsTests: XCTestCase {
 }
 
 extension FileDownloadsTests {
-    func testSharedMovieLoaderCopiesLargeFilesOutsideTextPreviewLimitAndCleansUp() throws {
+    func testLocalMoviesUseOriginalFileWithoutStagingOrDeletingIt() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -117,10 +117,10 @@ extension FileDownloadsTests {
         let staged = try XCTUnwrap(media?.url)
         XCTAssertEqual(staged.lastPathComponent, source.lastPathComponent)
         XCTAssertEqual(try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize, 16_000_000)
-        XCTAssertNotEqual(staged, source)
+        XCTAssertEqual(staged.resolvingSymlinksInPath(), source.resolvingSymlinksInPath())
         media = nil
-        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.deletingLastPathComponent().path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.path))
         let cancellation = PreviewCancellation()
         cancellation.cancel()
         XCTAssertThrowsError(try MediaPreviewFile.load(project: project, path: source.path, cancellation: cancellation))

@@ -547,6 +547,7 @@ struct RemoteEntry: Decodable, Identifiable, Sendable {
 struct RemoteListing: Decodable, Sendable {
     let path: String
     let entries: [RemoteEntry]
+    var selectedFile: String? = nil
 }
 
 enum Command {
@@ -561,7 +562,7 @@ enum Command {
         } catch { return nil }
     }()
 
-    static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval = 12, maxOutput: Int = 200_000) -> (String, String, Int32) {
+    static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval = 12, maxOutput: Int = 200_000, cancellation: PreviewCancellation? = nil) -> (String, String, Int32) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -583,8 +584,19 @@ enum Command {
         process.standardError = error
         let finished = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in finished.signal() }
-        do { try process.run() } catch { return ("", error.localizedDescription, -1) }
-        if finished.wait(timeout: .now() + timeout) == .timedOut { process.terminate(); process.waitUntilExit(); return ("", "Timed out", -1) }
+        do { try cancellation?.check(); try process.run() } catch { return ("", error.localizedDescription, -1) }
+        let deadline = Date().addingTimeInterval(timeout)
+        while finished.wait(timeout: .now() + 0.05) == .timedOut {
+            var failure: String?
+            do { try cancellation?.check() } catch { failure = "Cancelled" }
+            if failure == nil && Date() >= deadline { failure = "Timed out" }
+            if let failure {
+                process.terminate()
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                process.waitUntilExit()
+                return ("", failure, -1)
+            }
+        }
         let outputRead = try? FileHandle(forReadingFrom: outputURL)
         let errorRead = try? FileHandle(forReadingFrom: errorURL)
         let stdout = String(data: (try? outputRead?.read(upToCount: maxOutput)) ?? Data(), encoding: .utf8) ?? ""
@@ -632,11 +644,12 @@ enum Command {
         return arguments
     }
 
-    static func ssh(_ host: String, _ command: String, maxOutput: Int = 200_000, timeout: TimeInterval = 30) -> (String, String, Int32) {
+    static func ssh(_ host: String, _ command: String, maxOutput: Int = 200_000, timeout: TimeInterval = 30, cancellation: PreviewCancellation? = nil) -> (String, String, Int32) {
         guard !host.hasPrefix("-"), host.range(of: #"^[a-zA-Z0-9._@-]+$"#, options: .regularExpression) != nil else {
             return ("", "Invalid SSH host", -1)
         }
-        return run("/usr/bin/ssh", sshArguments(host: host, command: command), timeout: timeout, maxOutput: maxOutput)
+        do { try cancellation?.check() } catch { return ("", "Cancelled", -1) }
+        return run("/usr/bin/ssh", sshArguments(host: host, command: command), timeout: timeout, maxOutput: maxOutput, cancellation: cancellation)
     }
 
     static func closeSSHConnections(hosts: [String]) {
@@ -646,11 +659,23 @@ enum Command {
         }
     }
 
-    static func remoteListing(host: String, path: String) -> (RemoteListing?, String) {
-        let python = "import os,json,sys; p=os.path.abspath(os.path.expanduser(sys.argv[1])); e=sorted(({'name':x.name,'directory':x.is_dir(follow_symlinks=True)} for x in os.scandir(p)), key=lambda x:(not x['directory'],x['name'].lower())); print(json.dumps({'path':p,'entries':e[:500]}))"
-        let command = "python3 -c " + shellQuote(python) + " " + shellQuote(path)
-        let (output, error, status) = ssh(host, command)
-        guard status == 0 else { return (nil, error.isEmpty ? "Could not list remote directory" : error) }
+    static let directoryListingScript = #"""
+import os,json,sys
+p=os.path.abspath(os.path.expanduser(sys.argv[1]))
+allow_file=len(sys.argv)>2 and sys.argv[2]=='1'
+if allow_file and os.path.isfile(p):
+    name=os.path.basename(p)
+    print(json.dumps({'path':os.path.dirname(p),'entries':[{'name':name,'directory':False}],'selectedFile':name}))
+else:
+    if not os.path.isdir(p): sys.exit('File or folder does not exist: '+p)
+    entries=sorted(({'name':x.name,'directory':x.is_dir(follow_symlinks=True)} for x in os.scandir(p)),key=lambda x:(not x['directory'],x['name'].lower()))
+    print(json.dumps({'path':p,'entries':entries[:500]}))
+"""#
+
+    static func remoteListing(host: String, path: String, cancellation: PreviewCancellation? = nil, allowFile: Bool = false) -> (RemoteListing?, String) {
+        let command = "python3 -c " + shellQuote(directoryListingScript) + " " + shellQuote(path) + " " + (allowFile ? "1" : "0")
+        let (output, error, status) = ssh(host, command, maxOutput: 1_000_000, cancellation: cancellation)
+        guard status == 0 else { return (nil, error.isEmpty ? "Could not open remote location" : error) }
         guard let listing = try? JSONDecoder().decode(RemoteListing.self, from: Data(output.utf8)) else {
             return (nil, "Could not read directory listing from remote Python 3")
         }
@@ -658,6 +683,7 @@ enum Command {
     }
 
     static func fileData(_ project: Project, path: String, cancellation: PreviewCancellation? = nil) -> (Data?, String) {
+        do { try cancellation?.check() } catch { return (nil, "Cancelled") }
         let limit = 15_000_000
         if project.isRemote {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("preview-" + UUID().uuidString)
@@ -672,7 +698,9 @@ enum Command {
         do {
             let values = try file.resourceValues(forKeys: [.fileSizeKey])
             guard (values.fileSize ?? 0) <= limit else { return (nil, "File is larger than 15 MB") }
-            return (try Data(contentsOf: file), "")
+            let data = try Data(contentsOf: file)
+            try cancellation?.check()
+            return (data, "")
         } catch { return (nil, error.localizedDescription) }
     }
 

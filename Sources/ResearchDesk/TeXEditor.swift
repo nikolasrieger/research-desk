@@ -106,12 +106,32 @@ enum TeXCompiler {
         return process.terminationStatus
     }
 
-    private static func prepareAuxiliaryFolders(sourceDirectory: URL, output: URL) throws {
-        // LaTeX's include command writes auxiliary files in matching subfolders.
-        guard let entries = FileManager.default.enumerator(at: sourceDirectory, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return }
-        for case let url as URL in entries where (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-            let relative = String(url.path.dropFirst(sourceDirectory.path.count + 1))
-            try FileManager.default.createDirectory(at: output.appendingPathComponent(relative), withIntermediateDirectories: true)
+    private static func prepareAuxiliaryFolders(sourceDirectory: URL, output: URL, text: String) throws {
+        // Only include commands need matching auxiliary subfolders; never enumerate the workspace.
+        var pending: [(URL, String)] = [(sourceDirectory, text)]
+        var seen: Set<String> = []
+        let pattern = #"\\(include|input|subfile)\s*\{([^}]+)\}"#
+        let regex = try NSRegularExpression(pattern: pattern)
+        while let (directory, contents) = pending.popLast() {
+            let clean = contents.replacingOccurrences(of: #"(?m)(?<!\\)%.*$"#, with: "", options: .regularExpression)
+            let source = clean as NSString
+            for match in regex.matches(in: clean, range: NSRange(location: 0, length: source.length)) {
+                let command = source.substring(with: match.range(at: 1))
+                let name = source.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                guard !name.contains("\\") else { continue }
+                if command == "include" {
+                    let relative = URL(fileURLWithPath: name, relativeTo: URL(fileURLWithPath: "/")).deletingLastPathComponent().path
+                    let target = output.appendingPathComponent(String(relative.dropFirst()))
+                    if FileBrowserIO.containsPath(target.standardizedFileURL.path, in: output.path) {
+                        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+                    }
+                }
+                var url = directory.appendingPathComponent(name)
+                if url.pathExtension.isEmpty { url.appendPathExtension("tex") }
+                guard seen.insert(url.standardizedFileURL.path).inserted,
+                      let nested = try? String(contentsOf: url, encoding: .utf8) else { continue }
+                pending.append((directory, nested))
+            }
         }
     }
 
@@ -131,7 +151,7 @@ enum TeXCompiler {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: output) }
         let directory = source.deletingLastPathComponent()
-        try prepareAuxiliaryFolders(sourceDirectory: directory, output: output)
+        try prepareAuxiliaryFolders(sourceDirectory: directory, output: output, text: text)
         let logURL = output.appendingPathComponent("build-output.txt")
         FileManager.default.createFile(atPath: logURL.path, contents: nil)
         let logHandle = try FileHandle(forWritingTo: logURL)
@@ -523,11 +543,14 @@ final class TeXEditorModel: ObservableObject {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ResearchDesk-TeX-Project-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: folder) }
             do {
-                let local = try await Task.detached {
-                    let local = try io.snapshot(source, to: folder)
-                    try value.write(to: local, atomically: true, encoding: .utf8)
-                    return local
-                }.value
+                let local: URL
+                if source.isRemote {
+                    local = try await Task.detached {
+                        let local = try io.snapshot(source, to: folder)
+                        try value.write(to: local, atomically: true, encoding: .utf8)
+                        return local
+                    }.value
+                } else { local = URL(fileURLWithPath: source.path) }
                 log = "Compiling on this MacBook…"
                 let result = try await TeXCompiler.compile(local) { [weak self] output in
                     await MainActor.run { self?.log = output }

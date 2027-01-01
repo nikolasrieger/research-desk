@@ -25,6 +25,11 @@ struct DeskFilePicker: View {
     @State private var selection: Set<String> = []
     @State private var busy = false
     @State private var error = ""
+    @State private var loadTask: Task<Void, Never>?
+    @State private var loadCancellation: PreviewCancellation?
+    private var hasPendingLocation: Bool {
+        !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && address != directory
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -63,8 +68,8 @@ struct DeskFilePicker: View {
                     .disabled(directory.isEmpty || directory == "/" || directory == root || busy)
                 Button { load(root ?? "~") } label: { Image(systemName: "house") }
                     .help("Home folder").accessibilityLabel("Home folder").disabled(busy)
-                TextField("Paste a folder path…", text: $address).textFieldStyle(DeskFieldStyle()).onSubmit { load(address) }
-                Button("Go") { load(address) }.disabled(busy || address.isEmpty)
+                TextField(directoriesOnly ? "Paste a folder path…" : "Paste a file or folder path…", text: $address).textFieldStyle(DeskFieldStyle()).onSubmit { load(address) }
+                Button("Go") { load(address) }.disabled(address.isEmpty)
             }
             TextField("Filter by name", text: $filter).textFieldStyle(DeskFieldStyle())
             if !error.isEmpty { DeskErrorBanner(message: error, title: "Could not open location", onDismiss: { error = "" }) }
@@ -104,27 +109,39 @@ struct DeskFilePicker: View {
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
                 Button(prompt) {
+                    if hasPendingLocation { load(address); return }
                     choose(directoriesOnly && selection.isEmpty ? [URL(fileURLWithPath: directory)] : selection.sorted().map { URL(fileURLWithPath: directory).appendingPathComponent($0) })
                 }.buttonStyle(DeskButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
-                    .disabled(busy || directory.isEmpty || (!directoriesOnly && selection.isEmpty))
+                    .disabled(!hasPendingLocation && (busy || directory.isEmpty || (!directoriesOnly && selection.isEmpty)))
             }
         }.padding(24).frame(width: 650, height: 510).background(DeskStyle.background)
             .foregroundStyle(DeskStyle.accent).buttonStyle(DeskButtonStyle()).deskAppearance()
             .task { load(initialPath) }
+            .onDisappear { loadTask?.cancel(); loadCancellation?.cancel() }
     }
     private var visibleEntries: [RemoteEntry] {
         entries.filter { (filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter)) && ($0.directory || (!directoriesOnly && (extensions.isEmpty || extensions.contains(URL(fileURLWithPath: $0.name).pathExtension.lowercased())))) }
     }
     private func load(_ input: String) {
-        guard !busy else { return }
         let requested = PickerLocation.path(input, relativeTo: directory)
-        if let root, !FileBrowserIO.containsPath(requested, in: root) { error = "Choose a folder inside the project."; return }
+        if let root, !requested.hasPrefix("~"), !FileBrowserIO.containsPath(requested, in: root) { error = "Choose a location inside the project."; return }
+        loadTask?.cancel(); loadCancellation?.cancel()
+        let cancellation = PreviewCancellation()
+        loadCancellation = cancellation
         busy = true; error = ""
-        Task {
-            let result = await Task.detached { PickerLocation.list(host: host, path: requested, showsHiddenFiles: showsHiddenFiles) }.value
+        loadTask = Task {
+            let result = await withTaskCancellationHandler {
+                await Task.detached { PickerLocation.list(host: host, path: requested, showsHiddenFiles: showsHiddenFiles, cancellation: cancellation) }.value
+            } onCancel: { cancellation.cancel() }
+            guard !Task.isCancelled else { return }
             busy = false
             if let listing = result.0 {
-                if let root, !FileBrowserIO.containsPath(listing.path, in: root) { error = "Choose a folder inside the project."; return }
+                if let root, !FileBrowserIO.containsPath(listing.path, in: root) { error = "Choose a location inside the project."; return }
+                do {
+                    if let file = try PickerLocation.selectedFile(in: listing, extensions: extensions, directoriesOnly: directoriesOnly) {
+                        choose([file]); return
+                    }
+                } catch { self.error = error.localizedDescription; return }
                 directory = listing.path; address = listing.path; entries = listing.entries; selection = []; filter = ""
             } else { error = result.1 }
         }
@@ -139,12 +156,31 @@ enum PickerLocation {
         if value.hasPrefix("/") || value.hasPrefix("~") { return value }
         return URL(fileURLWithPath: directory.isEmpty ? "/" : directory).appendingPathComponent(value).standardizedFileURL.path
     }
-    nonisolated static func list(host: String, path: String, showsHiddenFiles: Bool = false) -> (RemoteListing?, String) {
-        if !host.isEmpty { return Command.remoteListing(host: host, path: path) }
+    static func selectedFile(in listing: RemoteListing, extensions: Set<String>, directoriesOnly: Bool) throws -> URL? {
+        guard let name = listing.selectedFile else { return nil }
+        guard !directoriesOnly else { throw ResearchError.message("Choose a folder, rather than a file.") }
+        let url = URL(fileURLWithPath: listing.path).appendingPathComponent(name)
+        guard extensions.isEmpty || extensions.contains(url.pathExtension.lowercased()) else {
+            throw ResearchError.message("This file type is not supported by this picker.")
+        }
+        return url
+    }
+
+    nonisolated static func list(host: String, path: String, showsHiddenFiles: Bool = false, cancellation: PreviewCancellation? = nil) -> (RemoteListing?, String) {
+        if !host.isEmpty { return Command.remoteListing(host: host, path: path, cancellation: cancellation, allowFile: true) }
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
         do {
+            try cancellation?.check()
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey])
+            if values.isRegularFile == true {
+                return (RemoteListing(path: url.deletingLastPathComponent().path,
+                                      entries: [RemoteEntry(name: url.lastPathComponent, directory: false)], selectedFile: url.lastPathComponent), "")
+            }
             let urls = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: showsHiddenFiles ? [] : [.skipsHiddenFiles])
-            let entries = try urls.map { RemoteEntry(name: $0.lastPathComponent, directory: try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true) }
+            let entries = try urls.map { url in
+                try cancellation?.check()
+                return RemoteEntry(name: url.lastPathComponent, directory: try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
+            }
                 .sorted { $0.directory != $1.directory ? $0.directory : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             return (RemoteListing(path: url.path, entries: entries), "")
         } catch { return (nil, error.localizedDescription) }

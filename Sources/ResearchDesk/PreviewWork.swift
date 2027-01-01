@@ -17,7 +17,8 @@ final class PreviewCancellation: @unchecked Sendable {
 final class PreviewContent: @unchecked Sendable {
     let image: NSImage?
     let text: String?
-    init(data: Data, extension ext: String, fullResolution: Bool = false) {
+    let textWasTruncated: Bool
+    init(data: Data, extension ext: String, fullResolution: Bool = false, textLimit: Int? = nil, sourceWasTruncated: Bool = false) {
         if ["png", "jpg", "jpeg", "gif", "tiff", "tif", "bmp", "heic", "webp"].contains(ext) {
             if let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) {
                 let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -40,9 +41,16 @@ final class PreviewContent: @unchecked Sendable {
                 } else { image = nil }
             } else { image = nil }
             text = nil
+            textWasTruncated = false
         } else {
             image = nil
-            text = data.contains(0) ? nil : String(data: data, encoding: .utf8)
+            if !data.contains(0), let decoded = String(data: data, encoding: .utf8) {
+                if let textLimit {
+                    let prefix = String(decoded.prefix(textLimit + 1))
+                    textWasTruncated = sourceWasTruncated || prefix.count > textLimit
+                    text = textWasTruncated ? String(prefix.prefix(textLimit)) : prefix
+                } else { text = decoded; textWasTruncated = false }
+            } else { text = nil; textWasTruncated = false }
         }
     }
 }

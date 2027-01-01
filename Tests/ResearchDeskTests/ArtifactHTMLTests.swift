@@ -42,3 +42,29 @@ final class ArtifactHTMLTests: XCTestCase {
 
     }
 }
+
+extension ArtifactHTMLTests {
+    func testBrowserHTMLLoadsPageAssetsWithoutPreloadingLinkedDocuments() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = ["index.html": "<link href='style.css'><img src='plot.png'><a href='other.html'>Other report</a><a href='data.csv'>Data</a>",
+                     "style.css": "body{}", "plot.png": "image", "other.html": "<img src='unrelated.png'>", "data.csv": "data", "unrelated.png": "unused"]
+        for (name, value) in files { try value.write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        let archive = root.appendingPathComponent("assets.tar")
+        FileManager.default.createFile(atPath: archive.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: archive)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-c", ArtifactHTML.assetScript, root.path, root.appendingPathComponent("index.html").path, "archive-assets"]
+        process.standardOutput = handle
+        try process.run(); process.waitUntilExit(); try handle.close()
+        XCTAssertEqual(process.terminationStatus, 0)
+        let result = Command.run("/usr/bin/tar", ["-tf", archive.path])
+        XCTAssertEqual(result.2, 0, result.1)
+        XCTAssertEqual(Set(result.0.split(separator: "\n").map(String.init)), ["index.html", "style.css", "plot.png"])
+        let snapshot = ArtifactHTMLFile(root: root.appendingPathComponent("snapshot"), url: root.appendingPathComponent("snapshot/index.html"), originalRoot: "/remote/workspace")
+        XCTAssertEqual(snapshot.originalURL(for: snapshot.root.appendingPathComponent("other.html"))?.path, "/remote/workspace/other.html")
+        XCTAssertNil(snapshot.originalURL(for: URL(fileURLWithPath: "/outside/report.html")))
+    }
+}

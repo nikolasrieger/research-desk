@@ -105,6 +105,7 @@ with zipfile.ZipFile(sys.stdout.buffer, "w", compression=zipfile.ZIP_DEFLATED, a
     static let remoteCopyScript = remotePathScript + "\n" + """
         import stat,shutil
         limit=int(sys.argv[3])
+        prefix=int(sys.argv[4]) if len(sys.argv)>4 else -1
         try:
             with open(p,'rb') as f:
                 info=os.fstat(f.fileno())
@@ -112,13 +113,14 @@ with zipfile.ZipFile(sys.stdout.buffer, "w", compression=zipfile.ZIP_DEFLATED, a
                     sys.exit('Not a regular file: '+requested_path)
                 if limit>=0 and info.st_size>limit:
                     sys.exit('File is too large to preview. Download it from the Files context menu.')
-                shutil.copyfileobj(f,sys.stdout.buffer,1024*1024)
+                if prefix>=0: sys.stdout.buffer.write(f.read(prefix))
+                else: shutil.copyfileobj(f,sys.stdout.buffer,1024*1024)
         except OSError as error:
             sys.exit('Could not read '+requested_path+': '+str(error))
         """
 
     /// Streams remote bytes to disk, so downloads and movies do not pass through base64 or RAM.
-    static func copyFile(_ project: Project, path: String, to destination: URL, limit: Int? = nil, cancellation: PreviewCancellation? = nil) throws {
+    static func copyFile(_ project: Project, path: String, to destination: URL, limit: Int? = nil, prefix: Int? = nil, cancellation: PreviewCancellation? = nil) throws {
         try cancellation?.check()
         if !project.isRemote {
             guard containsPath(path, in: project.path) else {
@@ -130,13 +132,19 @@ with zipfile.ZipFile(sys.stdout.buffer, "w", compression=zipfile.ZIP_DEFLATED, a
             if let limit, (values.fileSize ?? 0) > limit {
                 throw NSError(domain: "ResearchDesk", code: 1, userInfo: [NSLocalizedDescriptionKey: "Media preview is limited to 500 MB. Download the file to play it locally."])
             }
-            try FileManager.default.copyItem(at: source, to: destination)
+            if let prefix {
+                let input = try FileHandle(forReadingFrom: source)
+                defer { try? input.close() }
+                let data = try input.read(upToCount: prefix) ?? Data()
+                try cancellation?.check()
+                guard FileManager.default.createFile(atPath: destination.path, contents: data, attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
+            } else { try FileManager.default.copyItem(at: source, to: destination) }
             return
         }
         guard !project.host.hasPrefix("-"), project.host.range(of: #"^[a-zA-Z0-9._@-]+$"#, options: .regularExpression) != nil else {
             throw CocoaError(.fileReadNoPermission)
         }
-        let command = "python3 -c " + Command.shellQuote(remoteCopyScript) + " " + Command.shellQuote(project.path) + " " + Command.shellQuote(path) + " " + String(limit ?? -1)
+        let command = "python3 -c " + Command.shellQuote(remoteCopyScript) + " " + Command.shellQuote(project.path) + " " + Command.shellQuote(path) + " " + String(limit ?? -1) + " " + String(prefix ?? -1)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         process.arguments = Command.sshArguments(host: project.host, command: command)
@@ -222,15 +230,17 @@ while i < len(entries):
 print(json.dumps(sorted(paths)))
 """#
 
-    static func listing(_ project: Project, path: String) -> (RemoteListing?, String) {
-        if project.isRemote { return Command.remoteListing(host: project.host, path: path) }
+    static func listing(_ project: Project, path: String, cancellation: PreviewCancellation? = nil) -> (RemoteListing?, String) {
+        if project.isRemote { return Command.remoteListing(host: project.host, path: path, cancellation: cancellation) }
         let directory = URL(fileURLWithPath: path)
         guard containsPath(path, in: project.path) else {
             return (nil, "Folder is outside this project")
         }
         do {
+            try cancellation?.check()
             let urls = try FileManager.default.contentsOfDirectory(at: directory.resolvingSymlinksInPath(), includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [])
-            let entries = urls.map { url -> RemoteEntry in
+            let entries = try urls.map { url -> RemoteEntry in
+                try cancellation?.check()
                 let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
                 let isDirectory = values?.isSymbolicLink == true
                     ? ((try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false)
@@ -247,9 +257,18 @@ print(json.dumps(sorted(paths)))
 
 final class MediaPreviewFile: Sendable {
     let url: URL
-    init(url: URL) { self.url = url }
+    private let ownsDirectory: Bool
+    init(url: URL, ownsDirectory: Bool = true) { self.url = url; self.ownsDirectory = ownsDirectory }
 
     static func load(project: Project, path: String, cancellation: PreviewCancellation? = nil) throws -> MediaPreviewFile {
+        try cancellation?.check()
+        if !project.isRemote {
+            guard FileBrowserIO.containsPath(path, in: project.path) else { throw CocoaError(.fileReadNoPermission) }
+            let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw CocoaError(.fileReadUnsupportedScheme) }
+            // AVPlayer can read and seek in the original file without staging the whole movie.
+            return MediaPreviewFile(url: url, ownsDirectory: false)
+        }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("research-desk-media-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         do {
@@ -263,7 +282,7 @@ final class MediaPreviewFile: Sendable {
         }
     }
 
-    deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    deinit { if ownsDirectory { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } }
 }
 
 struct FilePreview: Sendable {
@@ -297,6 +316,10 @@ struct FilePreview: Sendable {
     private var gitRefreshPending = false
     private var listingCache = DirectoryListingCache()
     private var requestID = UUID()
+    private var listingCancellation: PreviewCancellation?
+    private var pendingDirectory: String?
+    private let listDirectory: @Sendable (Project, String, PreviewCancellation) -> (RemoteListing?, String)
+    @Published private(set) var changedEntries: Set<String> = []
 
     func download(path: String, folder: Bool = false) {
         guard !downloading else { return }
@@ -317,10 +340,29 @@ struct FilePreview: Sendable {
         }
     }
 
-    init(project: Project) {
+    init(project: Project, listDirectory: @escaping @Sendable (Project, String, PreviewCancellation) -> (RemoteListing?, String) = { project, path, cancellation in
+        FileBrowserIO.listing(project, path: path, cancellation: cancellation)
+    }) {
         self.project = project
+        self.listDirectory = listDirectory
         directory = project.path
         load(project.path)
+    }
+
+    deinit { listingCancellation?.cancel() }
+
+    private func updateChangedEntries() {
+        var result = uncommittedPaths
+        for path in uncommittedPaths {
+            var parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
+            while FileBrowserIO.containsPath(parent, in: project.path) {
+                result.insert(parent)
+                let next = URL(fileURLWithPath: parent).deletingLastPathComponent().path
+                if next == parent { break }
+                parent = next
+            }
+        }
+        if changedEntries != result { changedEntries = result }
     }
 
     func refreshGitStatus(force: Bool = false) {
@@ -329,9 +371,9 @@ struct FilePreview: Sendable {
         loadingGit = true
         let project = project
         Task { [weak self] in
-            let changes = await Task.detached { FileBrowserIO.uncommittedPaths(project) }.value
+            let changes = await Task.detached(priority: .background) { FileBrowserIO.uncommittedPaths(project) }.value
             guard let self else { return }
-            if self.uncommittedPaths != changes { self.uncommittedPaths = changes }
+            if self.uncommittedPaths != changes { self.uncommittedPaths = changes; self.updateChangedEntries() }
             self.gitChecked = Date()
             self.loadingGit = false
             if self.gitRefreshPending {
@@ -357,26 +399,35 @@ struct FilePreview: Sendable {
 
     func load(_ path: String, force: Bool = false) {
         guard FileBrowserIO.containsPath(path, in: project.path) else { return }
-        refreshGitStatus(force: force)
+        if !force, pendingDirectory == path { return }
+        listingCancellation?.cancel()
+        listingCancellation = nil
+        pendingDirectory = nil
         requestID = UUID()
         let request = requestID
-        loading = true
         error = ""
         selectedPath = nil
-        let previous = listingCache.previousValue(for: path)
-        if !force, let listing = listingCache.value(for: path) {
-            directory = listing.path
+        directory = path
+        // Folder contents change only on an explicit refresh or a completed Git action.
+        // Revisiting a folder should never wait for another SSH listing or Git scan.
+        if !force, let listing = listingCache.previousValue(for: path) {
             entries = listing.entries
             loading = false
             return
         }
-        directory = path
-        entries = previous?.entries ?? []
-        let project = self.project
-        Task.detached { [weak self] in
-            let (listing, failure) = FileBrowserIO.listing(project, path: path)
+        entries = listingCache.previousValue(for: path)?.entries ?? []
+        loading = true
+        pendingDirectory = path
+        let cancellation = PreviewCancellation()
+        listingCancellation = cancellation
+        let project = self.project, listDirectory = self.listDirectory
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let (listing, failure) = listDirectory(project, path, cancellation)
+            guard (try? cancellation.check()) != nil else { return }
             await MainActor.run {
                 guard let self, self.requestID == request else { return }
+                self.pendingDirectory = nil
+                self.listingCancellation = nil
                 self.loading = false
                 self.error = failure
                 if let listing {
@@ -408,22 +459,8 @@ struct FilesPane: View {
         return browser.entries.filter { $0.name.localizedCaseInsensitiveContains(browser.search) }
     }
 
-    private var changedEntries: Set<String> {
-        var result = browser.uncommittedPaths
-        for path in browser.uncommittedPaths {
-            var parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
-            while FileBrowserIO.containsPath(parent, in: browser.directory) {
-                result.insert(parent)
-                let next = URL(fileURLWithPath: parent).deletingLastPathComponent().path
-                if next == parent { break }
-                parent = next
-            }
-        }
-        return result
-    }
-
     var body: some View {
-        let changed = changedEntries
+        let changed = browser.changedEntries
         HSplitView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 6) {
@@ -433,13 +470,15 @@ struct FilesPane: View {
                         .font(DeskTypography.controlLabel).lineLimit(1)
                         .help(fullPath(browser.directory))
                     Spacer(minLength: 0)
-                    Button { browser.load(browser.directory, force: true) } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(DeskButtonStyle(compact: true)).help("Refresh files")
+                    Button { browser.load(browser.directory, force: true); browser.refreshGitStatus(force: true) } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(DeskButtonStyle(compact: true)).help("Refresh files and Git status")
                 }
                 TextField("Filter this folder", text: $browser.search)
                     .textFieldStyle(DeskFieldStyle())
                 HStack(spacing: 8) {
                     Menu {
+                        Button("Refresh status") { browser.refreshGitStatus(force: true) }
+                        Divider()
                         Button("Stage all") { runGit(["add", "-A", "--", "."]) }
                         Button("Commit…") { showingCommit = true }
                         Divider()
@@ -532,7 +571,7 @@ struct FilesPane: View {
                 }.padding(16).frame(minWidth: 700, minHeight: 540)
             }
         }
-        .task { browser.refreshGitStatus() }
+
     }
 
     private func runGit(_ arguments: [String]) {

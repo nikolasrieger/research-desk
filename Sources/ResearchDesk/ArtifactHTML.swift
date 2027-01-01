@@ -4,7 +4,13 @@ import Foundation
 final class ArtifactHTMLFile: Sendable {
     let root: URL
     let url: URL
-    init(root: URL, url: URL) { self.root = root; self.url = url }
+    let originalRoot: String?
+    init(root: URL, url: URL, originalRoot: String? = nil) { self.root = root; self.url = url; self.originalRoot = originalRoot }
+    func originalURL(for link: URL) -> URL? {
+        guard let originalRoot, link.isFileURL, FileBrowserIO.containsPath(link.standardizedFileURL.path, in: root.path) else { return nil }
+        let relative = String(link.standardizedFileURL.path.dropFirst(root.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return URL(fileURLWithPath: originalRoot).appendingPathComponent(relative)
+    }
     deinit { try? FileManager.default.removeItem(at: root) }
 }
 
@@ -26,9 +32,9 @@ enum ArtifactHTML {
         }
     }
     private static let cache = Cache()
-    static func snapshot(project: Project, path: String, force: Bool = false, cancellation: PreviewCancellation? = nil) throws -> ArtifactHTMLFile {
+    static func snapshot(project: Project, path: String, force: Bool = false, prefetchLinkedDocuments: Bool = true, cancellation: PreviewCancellation? = nil) throws -> ArtifactHTMLFile {
         try cancellation?.check()
-        let key = project.host + "\n" + project.path + "\n" + path
+        let key = project.host + "\n" + project.path + "\n" + path + "\n" + String(prefetchLinkedDocuments)
         if !force, let existing = cache.get(key) { return existing }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("artifact-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -36,10 +42,10 @@ enum ArtifactHTML {
         let base = URL(fileURLWithPath: project.path).standardizedFileURL.path
         guard FileBrowserIO.containsPath(page, in: base) else { throw ResearchError.message("HTML file is outside this project.") }
         let relativePage = String(page.dropFirst(base.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let snapshot = ArtifactHTMLFile(root: root, url: root.appendingPathComponent(relativePage))
+        let snapshot = ArtifactHTMLFile(root: root, url: root.appendingPathComponent(relativePage), originalRoot: project.path)
         let archive = root.appendingPathComponent(".assets-" + UUID().uuidString + ".tar")
         defer { try? FileManager.default.removeItem(at: archive) }
-        let command = "python3 -c " + Command.shellQuote(assetScript) + " " + Command.shellQuote(project.path) + " " + Command.shellQuote(path) + " archive"
+        let command = "python3 -c " + Command.shellQuote(assetScript) + " " + Command.shellQuote(project.path) + " " + Command.shellQuote(path) + (prefetchLinkedDocuments ? " archive" : " archive-assets")
         try transfer(host: project.host, command: command, destination: archive, cancellation: cancellation)
         let (_, failure, code) = Command.run("/usr/bin/tar", ["-xf", archive.path, "-C", root.path], timeout: 60, maxOutput: 2000)
         guard code == 0 else { throw ResearchError.message(failure.isEmpty ? "Could not unpack HTML assets." : failure) }
@@ -93,6 +99,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit, unquote
 root = os.path.abspath(sys.argv[1])
 page = os.path.abspath(sys.argv[2])
+assets_only = len(sys.argv) > 3 and sys.argv[3] == 'archive-assets'
 pending = [page]
 seen = set()
 total = 0
@@ -102,7 +109,8 @@ class References(HTMLParser):
     def handle_starttag(self, tag, attrs):
         for key, value in attrs:
             if not value: continue
-            if key in ('src', 'href', 'poster', 'data-src'): self.refs.append(value)
+            if key in ('src', 'poster', 'data-src'): self.refs.append(value)
+            elif key in ('href', 'xlink:href') and (not assets_only or tag in ('link', 'image', 'use')): self.refs.append(value)
             elif key == 'srcset':
                 self.refs.extend(part.strip().split()[0] for part in value.split(',') if part.strip())
 while pending:
@@ -129,7 +137,7 @@ while pending:
         target = os.path.normpath(os.path.join(os.path.dirname(path), value))
         pending.append(target)
 paths = sorted(os.path.relpath(path, root) for path in seen)
-if len(sys.argv) > 3 and sys.argv[3] == 'archive':
+if len(sys.argv) > 3 and sys.argv[3] in ('archive', 'archive-assets'):
     import tarfile, stat
     transferred = 0
     with tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as archive:

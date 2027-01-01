@@ -111,6 +111,7 @@ struct HostedArtifactWebView: NSViewRepresentable {
     let reload: Int
     @Binding var error: String
     var readAccessRoot: URL? = nil
+    var onLocalLink: ((URL) -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(error: $error) }
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -123,6 +124,7 @@ struct HostedArtifactWebView: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.onLocalLink = onLocalLink
         if context.coordinator.loadedURL != url || context.coordinator.reload != reload {
             context.coordinator.loadedURL = url; context.coordinator.reload = reload
             context.coordinator.readAccessRoot = readAccessRoot ?? url.deletingLastPathComponent()
@@ -134,6 +136,7 @@ struct HostedArtifactWebView: NSViewRepresentable {
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) { view.stopLoading() }
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var loadedURL: URL?
+        var onLocalLink: ((URL) -> Void)?
         var readAccessRoot: URL?
         var reload = -1
         var error: Binding<String>
@@ -147,6 +150,9 @@ struct HostedArtifactWebView: NSViewRepresentable {
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
             guard let url = action.request.url else { decisionHandler(.cancel); return }
+            if action.navigationType == .linkActivated, url.isFileURL, url.path != loadedURL?.path, let onLocalLink {
+                onLocalLink(url); decisionHandler(.cancel); return
+            }
             let webNavigation = ["https", "about"].contains(url.scheme ?? "")
             let localNavigation = loadedURL?.isFileURL == true && url.isFileURL &&
                 FileBrowserIO.containsPath(url.standardizedFileURL.path, in: (readAccessRoot ?? loadedURL!.deletingLastPathComponent()).path)

@@ -141,6 +141,9 @@ struct AgentFilePreview: View {
                 TextField("File path", text: $location).textFieldStyle(DeskFieldStyle()).onSubmit(openLocation)
                 Button("Open", action: openLocation).buttonStyle(DeskButtonStyle(compact: true))
                 Button("Browse…", action: browse).buttonStyle(DeskButtonStyle(compact: true))
+                FileDownloadButton(project: project, path: selectedPath ?? requestedPath,
+                                   enabled: loading || selectedPath != nil || candidates.isEmpty)
+                    .id(selectedPath ?? requestedPath)
             }
             Group {
             if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -155,7 +158,7 @@ struct AgentFilePreview: View {
                     if candidates.count > 1 {
                         HStack { Button("Matching files") { self.selectedPath = nil }.buttonStyle(DeskButtonStyle(compact: true)); Spacer() }
                     }
-                    AgentFilePreviewContent(project: project, path: selectedPath, openLink: openLink).id(selectedPath)
+                    AgentFilePreviewContent(project: project, path: selectedPath, openLink: openLink, showsDownload: false).id(selectedPath)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
@@ -205,6 +208,7 @@ struct AgentFilePreviewContent: View {
     var markdownPreview: Binding<Bool>?
     var download: (() -> Void)?
     var downloading = false
+    var showsDownload = true
     @State private var rendersMarkdown = true
     private var markdownMode: Binding<Bool> { markdownPreview ?? $rendersMarkdown }
     @State private var content: PreviewContent?
@@ -232,6 +236,8 @@ struct AgentFilePreviewContent: View {
                     Button(action: download) { Image(systemName: "arrow.down.to.line") }
                         .buttonStyle(DeskButtonStyle(compact: true)).disabled(downloading)
                         .help("Download file").accessibilityLabel("Download file")
+                } else if showsDownload {
+                    FileDownloadButton(project: project, path: path)
                 }
                 Button { revision += 1 } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(DeskButtonStyle(compact: true))
             }.padding(.bottom, 10)
@@ -239,7 +245,10 @@ struct AgentFilePreviewContent: View {
             else if !error.isEmpty { VStack { DeskErrorBanner(message: error, title: "Could not open file"); Spacer() } }
             else if ["html", "htm"].contains(ext) {
                 HostedArtifactWebView(url: html?.url ?? URL(fileURLWithPath: path), reload: revision, error: $webError,
-                    readAccessRoot: html?.root ?? URL(fileURLWithPath: previewProject.path))
+                    readAccessRoot: html?.root ?? URL(fileURLWithPath: previewProject.path),
+                    onLocalLink: project.isRemote ? { url in
+                        if let original = html?.originalURL(for: url) { _ = openLink(original) }
+                    } : nil)
                 if !webError.isEmpty { DeskErrorBanner(message: webError, title: "Preview could not load", onDismiss: { webError = "" }) }
             } else if let media {
                 DeskMoviePlayer(media: media).id(media.url)
@@ -248,12 +257,18 @@ struct AgentFilePreviewContent: View {
             } else if let image = content?.image {
                 DeskZoomableImage(image: image, animated: ext == "gif").id(path)
             } else if let text = content?.text {
+                if content?.textWasTruncated == true {
+                    Text("Preview shortened for responsiveness. Download the file for its complete contents.")
+                        .font(.caption).foregroundStyle(DeskStyle.muted).padding(.bottom, 8)
+                }
                 if markdownMode.wrappedValue, ["md", "markdown"].contains(ext) {
                     MarkdownPreview(source: text, rendersTables: true, linksFilePaths: true).equatable()
                         .environment(\.openURL, OpenURLAction { url in
                             openLink(AgentFileLink.relativeLink(url, document: path, project: project))
                         })
-                } else { ScrollView([.horizontal, .vertical]) { Text(text).font(DeskTypography.codeSmall).textSelection(.enabled).padding(10) } }
+                } else {
+                    NotesEditor(text: .constant(text), findRequest: nil, isEditable: false, accessibilityLabel: "File preview")
+                }
             } else { ContentUnavailableView("Preview unavailable", systemImage: "doc") }
         }
         .task(id: path + String(revision)) {
@@ -261,45 +276,24 @@ struct AgentFilePreviewContent: View {
             let cancellation = PreviewCancellation()
             let force = revision > 0
             let project = previewProject
+            // Show a cached selection immediately, then validate its file metadata on the worker.
+            if !force, let cached = FilePreviewLoader.cached(project: project, path: path) {
+                content = cached.content; html = cached.html; media = cached.media; pdf = cached.pdf
+                loading = false
+            } else {
+                // Let keyboard/rapid-click selection settle before starting disk or SSH work.
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
             let result = await withTaskCancellationHandler {
-                await Task.detached { () -> Result<(PreviewContent?, ArtifactHTMLFile?, Data?, MediaPreviewFile?), Error> in
-                Result {
-                    var path = path
-                    var project = project
-                    if project.isRemote, path.hasPrefix("~/") {
-                        let script = "import os,sys,json; print(json.dumps(os.path.expanduser(sys.argv[1])))"
-                        let (output, failure, status) = Command.ssh(project.host, "python3 -c " + Command.shellQuote(script) + " " + Command.shellQuote(path))
-                        guard status == 0, let data = output.data(using: .utf8),
-                              let expanded = try? JSONDecoder().decode(String.self, from: data) else {
-                            throw ResearchError.message(failure.isEmpty ? "Could not resolve the remote home directory." : failure)
-                        }
-                        path = expanded
-                        project.path = URL(fileURLWithPath: path).deletingLastPathComponent().path
-                    }
-                    if FilePreview.isMovie(path) {
-                        return (nil, nil, nil, try MediaPreviewFile.load(project: project, path: path, cancellation: cancellation))
-                    }
-                    if ["html", "htm"].contains(URL(fileURLWithPath: path).pathExtension.lowercased()) {
-                        if project.isRemote { return (nil, try ArtifactHTML.snapshot(project: project, path: path, force: force, cancellation: cancellation), nil, nil) }
-                        guard FileManager.default.isReadableFile(atPath: path) else { throw ResearchError.message("File could not be read: " + path) }
-                        return (nil, nil, nil, nil)
-                    }
-                    let (data, failure) = Command.fileData(project, path: path, cancellation: cancellation)
-                    guard let data else { throw ResearchError.message(failure) }
-                    if URL(fileURLWithPath: path).pathExtension.lowercased() == "pdf" { return (nil, nil, data, nil) }
-                    return (PreviewContent(data: data, extension: URL(fileURLWithPath: path).pathExtension.lowercased()), nil, nil, nil)
-                }
+                await Task.detached(priority: .userInitiated) {
+                    Result { try FilePreviewLoader.load(project: project, path: path, force: force, cancellation: cancellation) }
                 }.value
             } onCancel: { cancellation.cancel() }
             guard !Task.isCancelled else { return }
             loading = false
             switch result {
-            case .success(let value):
-                content = value.0; html = value.1; media = value.3
-                if let data = value.2 {
-                    pdf = PDFDocument(data: data)
-                    if pdf == nil { error = "This file is not a readable PDF." }
-                }
+            case .success(let value): content = value.content; html = value.html; media = value.media; pdf = value.pdf
             case .failure(let failure): error = failure.localizedDescription
             }
         }

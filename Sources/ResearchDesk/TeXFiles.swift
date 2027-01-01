@@ -106,32 +106,7 @@ if os.path.getsize(p)>15000000: sys.exit('TeX source exceeds 15 MB.')
 sys.stdout.buffer.write(open(p,'rb').read())
 """#
 
-    // Includes project-local classes, bibliography, figures, fonts and data inputs.
-    // Large research datasets and programming environments are not TeX dependencies.
-    static let snapshotScript = pathScript + "\n" + #"""
-import tarfile,io
-extensions={'.tex','.bib','.bst','.sty','.cls','.clo','.cfg','.def','.fd','.bbx','.cbx','.lbx','.bbl','.ist','.gls','.acr','.acn','.alg','.tikz','.pgf','.eps','.ps','.pdf','.png','.jpg','.jpeg','.gif','.svg','.csv','.tsv','.dat','.txt','.ttf','.otf','.map','.enc','.tfm','.pfb','.pro','.xmp','.ltx','.dtx','.ins','.asy','.mp','.mps','.table','.vrb','.snm','.nav'}
-ignored={'.git','.build','.venv','venv','node_modules','__pycache__','.next'}
-files=[]; total=0
-for current,dirs,names in os.walk(root,followlinks=False):
-    dirs[:]=sorted(d for d in dirs if d not in ignored and not os.path.islink(os.path.join(current,d)))
-    for name in sorted(names):
-        path=os.path.join(current,name)
-        ext=os.path.splitext(name)[1].lower()
-        if ext not in extensions and ext!='': continue
-        resolved=os.path.realpath(path)
-        if os.path.commonpath([root,resolved])!=root or not os.path.isfile(resolved): continue
-        if path==os.path.splitext(p)[0]+'.pdf': continue
-        size=os.path.getsize(resolved)
-        total+=size
-        if total>200000000 or len(files)>=10000:
-            sys.exit('TeX inputs exceed 200 MB or 10,000 files. Open the document from a smaller project folder.')
-        files.append((resolved,os.path.relpath(path,root),size))
-with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz',dereference=True) as archive:
-    for resolved,relative,size in files:
-        info=tarfile.TarInfo(relative); info.size=size; info.mode=0o600
-        with open(resolved,'rb') as handle: archive.addfile(info,handle)
-"""#
+    static let snapshotScript = TeXDependencies.script
 
     static let writeScript = pathScript + "\n" + #"""
 import json,tempfile,stat
@@ -163,43 +138,15 @@ finally:
 
     func snapshot(_ source: TeXDocumentSource, to folder: URL) throws -> URL {
         try source.validate()
-        if !source.isRemote { return try localSnapshot(source, to: folder) }
-        let data = try transport.run(host: source.host, script: Self.snapshotScript, arguments: [source.root, source.path], input: nil)
+        let data: Data
+        if source.isRemote { data = try transport.run(host: source.host, script: Self.snapshotScript, arguments: [source.root, source.path], input: nil) }
+        else { data = try TeXProcess.run("/usr/bin/env", arguments: ["python3", "-c", Self.snapshotScript, source.root, source.path]) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let archive = folder.appendingPathComponent("inputs.tgz")
         try data.write(to: archive)
         defer { try? FileManager.default.removeItem(at: archive) }
         _ = try TeXProcess.run("/usr/bin/tar", arguments: ["-xzf", archive.path, "--no-same-owner", "--no-same-permissions", "-C", folder.path])
         let relative = String(URL(fileURLWithPath: source.path).standardizedFileURL.path.dropFirst(URL(fileURLWithPath: source.root).standardizedFileURL.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return folder.appendingPathComponent(relative)
-    }
-    private func localSnapshot(_ source: TeXDocumentSource, to folder: URL) throws -> URL {
-        let manager = FileManager.default
-        let root = URL(fileURLWithPath: source.root).standardizedFileURL
-        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        let extensions = Set("tex bib bst sty cls clo cfg def fd bbx cbx lbx bbl ist gls acr acn alg tikz pgf eps ps pdf png jpg jpeg gif svg csv tsv dat txt ttf otf map enc tfm pfb pro xmp ltx dtx ins asy mp mps table vrb snm nav".split(separator: " ").map(String.init))
-        let ignored: Set<String> = [".git", ".build", ".venv", "venv", "node_modules", "__pycache__", ".next"]
-        guard let enumerator = manager.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey], options: [], errorHandler: { _, _ in false }) else {
-            throw ResearchError.message("Could not read the TeX project folder.")
-        }
-        var total = 0, count = 0
-        for case let url as URL in enumerator {
-            let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
-            if values.isDirectory == true {
-                if ignored.contains(url.lastPathComponent) || values.isSymbolicLink == true { enumerator.skipDescendants() }
-                continue
-            }
-            guard url.pathExtension.isEmpty || extensions.contains(url.pathExtension.lowercased()),
-                  FileBrowserIO.containsPath(url.resolvingSymlinksInPath().path, in: root.resolvingSymlinksInPath().path),
-                  try url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
-            total += values.fileSize ?? 0; count += 1
-            guard total <= 200_000_000, count <= 10_000 else { throw ResearchError.message("TeX inputs exceed 200 MB or 10,000 files. Open the document from a smaller project folder.") }
-            let relative = String(url.path.dropFirst(root.path == "/" ? 1 : root.path.count + 1))
-            let target = folder.appendingPathComponent(relative)
-            try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try manager.copyItem(at: url.resolvingSymlinksInPath(), to: target)
-        }
-        let relative = String(URL(fileURLWithPath: source.path).standardizedFileURL.path.dropFirst(root.path == "/" ? 1 : root.path.count + 1))
         return folder.appendingPathComponent(relative)
     }
 
