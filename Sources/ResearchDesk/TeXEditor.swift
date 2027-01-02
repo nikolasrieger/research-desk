@@ -242,7 +242,8 @@ final class TeXEditorModel: ObservableObject {
     @Published private(set) var source: TeXDocumentSource?
     var file: URL? { source.map { URL(fileURLWithPath: $0.path) } }
     @Published var savedText = ""
-    @Published var document: PDFDocument?
+    @Published var document: PDFDocument? { didSet { restorePDFPage() } }
+    @Published private(set) var pdfPage = 1
     @Published var log = ""
     @Published var compiling = false
     @Published var opening = false
@@ -296,6 +297,28 @@ final class TeXEditorModel: ObservableObject {
                 do { try load(URL(fileURLWithPath: path)) } catch { fail(error) }
             }
         }
+    }
+
+    var positionDefaults: UserDefaults { defaults }
+    var editorPositionKey: String? { source.map { "tex.editorPosition:" + $0.identity } }
+    private var pdfPageKey: String? { source.map { "tex.pdfPage:" + $0.identity } }
+
+    private func restorePDFPage() {
+        let saved = max(1, pdfPageKey.map { defaults.integer(forKey: $0) } ?? 1)
+        pdfPage = document.map { min(saved, max(1, $0.pageCount)) } ?? saved
+        if document != nil, let key = pdfPageKey { defaults.set(pdfPage, forKey: key) }
+    }
+    func setPDFPage(_ page: Int) {
+        guard let document, document.pageCount > 0 else { return }
+        let target = min(max(1, page), document.pageCount)
+        if pdfPage != target { pdfPage = target }
+        if let key = pdfPageKey { defaults.set(target, forKey: key) }
+    }
+    @discardableResult func jumpToPDFPage(_ input: String) -> Bool {
+        guard let page = Int(input.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let document, document.pageCount > 0, (1...document.pageCount).contains(page) else { return false }
+        setPDFPage(page)
+        return true
     }
 
     private var tabsKey: String? { projectID.map { "texTabs:" + $0.uuidString } }
@@ -584,6 +607,8 @@ final class TeXEditorModel: ObservableObject {
 struct TeXEditorPane: View {
     @ObservedObject var model: TeXEditorModel
     @FocusState private var searchFocused: Bool
+    @FocusState private var pageFocused: Bool
+    @State private var pageInput = "1"
     var body: some View {
         VStack(spacing: 0) {
             tabBar
@@ -602,6 +627,7 @@ struct TeXEditorPane: View {
                 GeometryReader { geometry in
                 HStack(spacing: 0) {
                     NotesEditor(text: Binding(get: { model.text }, set: model.setText), findRequest: model.findRequest,
+                                sourceScrollStorageKey: model.editorPositionKey, scrollDefaults: model.positionDefaults,
                                 isEditable: model.file != nil && !model.busy, showsLineNumbers: true, accessibilityLabel: "TeX source",
                                 citationKeys: model.citationKeys, comments: model.comments, activeComment: model.activeComment, commentJump: model.commentJump,
                                 addComment: model.addComment, selectComment: { id in
@@ -613,12 +639,27 @@ struct TeXEditorPane: View {
                     VStack(spacing: 0) {
                         HStack {
                             Text("PDF preview").font(.system(size: 11, weight: .medium)).foregroundStyle(DeskStyle.muted)
-                            Spacer()
+                            Spacer(minLength: 4)
+                            if let document = model.document {
+                                TextField("Page", text: $pageInput)
+                                    .textFieldStyle(DeskFieldStyle()).frame(width: 48).focused($pageFocused)
+                                    .onSubmit {
+                                        _ = model.jumpToPDFPage(pageInput)
+                                        pageInput = String(model.pdfPage)
+                                        pageFocused = false
+                                    }
+                                    .accessibilityLabel("PDF page number")
+                                    .help("Enter a page from 1 to \(document.pageCount), then press Return")
+                                Text("/ \(document.pageCount)").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
+                            }
                             if model.compiling { ProgressView().controlSize(.mini) }
-                        }.padding(.horizontal, 16).frame(height: 36)
+                        }.padding(.horizontal, 12).frame(height: 36)
                         Divider().overlay(DeskStyle.edge)
                         if let document = model.document {
-                            PDFDocumentView(document: document)
+                            let identity = model.source?.identity
+                            TeXPDFDocumentView(document: document, page: model.pdfPage) { page in
+                                if model.source?.identity == identity { model.setPDFPage(page) }
+                            }.id(identity)
                         } else {
                             VStack(spacing: 10) {
                                 Text(model.compiling ? "Compiling…" : "Your PDF will appear here")
@@ -652,6 +693,10 @@ struct TeXEditorPane: View {
         .background(DeskStyle.background).tint(DeskStyle.controlTint)
         .focusedSceneObject(model)
         .onChange(of: model.focusSearch) { _, _ in searchFocused = true }
+        .onAppear { pageInput = String(model.pdfPage) }
+        .onChange(of: model.pdfPage) { _, page in if !pageFocused { pageInput = String(page) } }
+        .onChange(of: model.source?.identity) { _, _ in pageFocused = false; pageInput = String(model.pdfPage) }
+        .onChange(of: pageFocused) { _, focused in if !focused { pageInput = String(model.pdfPage) } }
         .sheet(isPresented: $model.showPicker) { TeXSourcePicker(model: model) }
     }
 

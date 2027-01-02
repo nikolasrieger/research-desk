@@ -150,7 +150,7 @@ struct ContinuousConversationView: View {
                     if ConversationDisplay.isBackgroundUpdate(reply.instruction) {
                         Label(instruction, systemImage: "bell").font(DeskTypography.caption).foregroundStyle(DeskStyle.muted)
                     } else {
-                        Text(instruction).font(DeskTypography.body).foregroundStyle(DeskStyle.accent).textSelection(.enabled)
+                        SentMessagePreview(text: instruction)
                     }
                 }.padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 8)
             }

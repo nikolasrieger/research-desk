@@ -344,6 +344,8 @@ struct NotesEditor: NSViewRepresentable {
     var insertion: Binding<NoteImageInsertion?> = .constant(nil)
 
     var scrollStorageKey: String?
+    var sourceScrollStorageKey: String?
+    var scrollDefaults: UserDefaults = UserDefaults(suiteName: WorkspaceStorage.domain) ?? .standard
     var isEditable = true
     var showsLineNumbers = false
     var accessibilityLabel = "Project notes Markdown"
@@ -382,7 +384,8 @@ struct NotesEditor: NSViewRepresentable {
             editor.addComment = { range in context.coordinator.parent.addComment(range) }
             editor.openComment = { id in context.coordinator.parent.selectComment(id) }
         }
-        context.coordinator.scrollState = scrollStorageKey.map { NoteEditorScrollState(scroll: scroll, key: $0) }
+        context.coordinator.scrollState = scrollStorageKey.map { NoteEditorScrollState(scroll: scroll, key: $0, defaults: scrollDefaults) }
+        context.coordinator.sourcePosition = sourceScrollStorageKey.map { SourceEditorPosition(scroll: scroll, editor: editor, key: $0, defaults: scrollDefaults) }
         editor.setAccessibilityLabel(accessibilityLabel)
         return scroll
     }
@@ -393,7 +396,7 @@ struct NotesEditor: NSViewRepresentable {
         guard let editor = scroll.documentView as? NSTextView else { return }
         editor.isEditable = isEditable
         editor.setAccessibilityLabel(accessibilityLabel)
-        if editor.string != text { editor.string = text }
+        if editor.string != text { editor.string = text; coordinator.sourcePosition?.textChanged() }
         (scroll.verticalRulerView as? SourceLineNumberRuler)?.refresh()
         if let editor = editor as? CommentTextView { editor.comments = comments; editor.citationCompletion = !citationKeys.isEmpty }
         editor.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: (text as NSString).length))
@@ -429,8 +432,11 @@ struct NotesEditor: NSViewRepresentable {
         }
     }
 
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) { coordinator.sourcePosition?.save() }
+
     final class Coordinator: NSObject, NSTextViewDelegate {
         var scrollState: NoteEditorScrollState?
+        var sourcePosition: SourceEditorPosition?
         var parent: NotesEditor
         var lastJump: UUID?
         var lastRequest: UUID?
@@ -482,6 +488,7 @@ struct NotesEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView, parent.text != editor.string else { return }
             parent.text = editor.string
+            sourcePosition?.textChanged()
             if !offeringCompletion, !parent.citationKeys.isEmpty,
                TeXCitations.completionRange(in: editor.string, caret: editor.selectedRange().location) != nil {
                 let value = editor.string, caret = editor.selectedRange()
